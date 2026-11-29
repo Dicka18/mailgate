@@ -90,3 +90,82 @@ test('stripHtmlToText and buildPreview normalize whitespace and decode entities'
   assert.equal(buildPreview('', ''), 'No message preview available.');
   assert.equal(buildPreview('A'.repeat(200), '', 20).length, 20);
 });
+
+test('extractOtpCode and extractVerificationLink handle Stripe verification and login link emails', () => {
+  const otp = extractOtpCode(
+    'Your Stripe verification code',
+    'Enter this verification code to confirm your sign-in to Stripe:\n\n482910\n\nIf you did not request this, ignore this email.'
+  );
+  assert.equal(otp, '482910');
+
+  const linkText = `
+    Stripe Dashboard
+    Use this link to log in to your Stripe account:
+    https://dashboard.stripe.com/confirm_login?token=st_test_anon_987654321
+    Unsubscribe: https://stripe.com/unsubscribe?id=anon
+  `;
+  assert.equal(
+    extractVerificationLink(linkText),
+    'https://dashboard.stripe.com/confirm_login?token=st_test_anon_987654321'
+  );
+});
+
+test('extractOtpCode handles GitHub 6-digit and 8-digit device verification emails', () => {
+  const sixDigit = extractOtpCode(
+    '[GitHub] Please verify your device',
+    'Hey octocat-example!\n\nVerification code: 639104\n\nIf you did not attempt to sign in, change your password.'
+  );
+  assert.equal(sixDigit, '639104');
+
+  const eightDigit = extractOtpCode(
+    '[GitHub] Your single-use code',
+    'Enter your GitHub single-use code 73910482 to complete verification.'
+  );
+  assert.equal(eightDigit, '73910482');
+});
+
+test('extractOtpCode handles Google verification code emails including G-123456 format', () => {
+  assert.equal(
+    extractOtpCode(
+      'Google Verification Code',
+      'Your Google verification code is G-482910. Do not share this code with anyone.'
+    ),
+    '482910'
+  );
+  assert.equal(
+    extractOtpCode(
+      'Google Security Alert',
+      'G-731905 is your Google verification code.'
+    ),
+    '731905'
+  );
+  assert.equal(
+    extractOtpCode(
+      'Verify your Google Account',
+      '',
+      '<div><p>Use the code below:</p><p>G-519204</p></div>'
+    ),
+    '519204'
+  );
+});
+
+test('extractVerificationLink extracts Vercel email sign-in magic links', () => {
+  const bodyText = `
+    Sign in to Vercel
+    Click the link below to verify your email address and sign in:
+    https://vercel.com/confirm?email=dev%40example.test&token=vc_anon_tok_12345
+    Privacy Policy: https://vercel.com/legal/privacy-policy
+  `;
+  assert.equal(
+    extractVerificationLink(bodyText),
+    'https://vercel.com/confirm?email=dev%40example.test&token=vc_anon_tok_12345'
+  );
+
+  const bodyHtml =
+    '<p><img src="https://assets.vercel.com/logo.png" alt="Vercel"/></p>' +
+    '<p><a href="https://vercel.com/api/auth/callback/email?token=vc_anon_cb_67890">Verify Sign In</a></p>';
+  assert.equal(
+    extractVerificationLink('', bodyHtml),
+    'https://vercel.com/api/auth/callback/email?token=vc_anon_cb_67890'
+  );
+});
