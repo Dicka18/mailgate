@@ -169,3 +169,102 @@ test('extractVerificationLink extracts Vercel email sign-in magic links', () => 
     'https://vercel.com/api/auth/callback/email?token=vc_anon_cb_67890'
   );
 });
+
+test('extractOtpCode handles Figma verification code emails (plain text and HTML-only)', () => {
+  const fromText = extractOtpCode(
+    'Your Figma verification code',
+    'Hi there,\n\nUse this verification code to sign in to Figma:\n\n482915\n\nThis code expires in 30 minutes. If you did not request it, you can safely ignore this email.'
+  );
+  assert.equal(fromText, '482915');
+
+  const fromHtml = extractOtpCode(
+    'Verify your Figma account',
+    '',
+    '<table><tr><td><p>Welcome to Figma!</p>' +
+      '<p>Enter the code below to verify your account:</p>' +
+      '<p style="font-size:32px">739204</p>' +
+      '<p>Code expires in 10 minutes.</p></td></tr></table>'
+  );
+  assert.equal(fromHtml, '739204');
+});
+
+test('extractOtpCode and extractVerificationLink handle Shopify login code and magic sign-in emails', () => {
+  const otp = extractOtpCode(
+    'Your Shopify login code',
+    'Hello,\n\nYour login code is 618273. It expires in 10 minutes.\n\nIf you did not try to log in to Shopify, you can ignore this email.'
+  );
+  assert.equal(otp, '618273');
+
+  const linkText = `
+    Sign in to Shopify
+
+    Click the link below to sign in to your account:
+    https://accounts.shopify.com/login/confirm?token=anon_sh_tok_123456&locale=en
+
+    This link expires in 10 minutes.
+    Privacy policy: https://www.shopify.com/legal/privacy
+  `;
+  assert.equal(
+    extractVerificationLink(linkText),
+    'https://accounts.shopify.com/login/confirm?token=anon_sh_tok_123456&locale=en'
+  );
+
+  const linkHtml =
+    '<p><img src="https://cdn.shopify.com/shopifycloud/email/logo.png" alt="Shopify"/></p>' +
+    '<p><a href="https://accounts.shopify.com/login/confirm?token=anon_sh_tok_654321&amp;locale=en">Sign in to Shopify</a></p>' +
+    '<p><a href="https://www.shopify.com/legal/privacy">Privacy policy</a></p>';
+  assert.equal(
+    extractVerificationLink('', linkHtml),
+    'https://accounts.shopify.com/login/confirm?token=anon_sh_tok_654321&locale=en'
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Cloudflare verification code and confirm-email emails', () => {
+  const otp = extractOtpCode(
+    'Cloudflare verification code',
+    'Your verification code is: 275846\n\nThis code expires in 15 minutes. Do not share it with anyone.\n\n\u00a9 2026 Cloudflare, Inc.'
+  );
+  assert.equal(otp, '275846');
+
+  const confirmText = `
+    Confirm your email address
+
+    Thanks for signing up for Cloudflare! Confirm your email to finish creating your account:
+    https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123
+
+    Privacy Policy: https://www.cloudflare.com/privacypolicy/
+  `;
+  assert.equal(
+    extractVerificationLink(confirmText),
+    'https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123'
+  );
+
+  const confirmHtml =
+    '<p>Confirm your email to finish creating your account.</p>' +
+    '<p><a href="https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123&amp;email=user%40example.com">Confirm email</a></p>';
+  assert.equal(
+    extractVerificationLink('', confirmHtml),
+    'https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123&email=user%40example.com'
+  );
+});
+
+test('extractOtpCode handles Twilio verification code and passcode emails', () => {
+  const plain = extractOtpCode(
+    'Your Twilio verification code',
+    'Your verification code is: 904127\n\nThis code is valid for 10 minutes.'
+  );
+  assert.equal(plain, '904127');
+
+  const passcode = extractOtpCode(
+    'Twilio account verification',
+    'Use verification passcode 531-902 to continue. This passcode is valid for 10 minutes.'
+  );
+  assert.equal(passcode, '531902');
+
+  const fromHtml = extractOtpCode(
+    'Twilio account verification',
+    '',
+    '<p>Your Twilio verification code is</p><p><strong>904127</strong></p><p>The code expires in 10 minutes.</p>'
+  );
+  assert.equal(fromHtml, '904127');
+});

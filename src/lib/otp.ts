@@ -260,7 +260,8 @@ export function extractVerificationLink(bodyText: string, bodyHtml = ''): string
   for (const src of sources) {
     const matches = src.match(urlRegex) || [];
     for (const raw of matches) {
-      const clean = raw.replace(/[.,;!?]+$/, '');
+      // HTML href attributes encode `&` as `&amp;`; decode so multi-parameter links stay valid.
+      const clean = decodeHtmlEntitiesOnce(raw).replace(/[.,;!?]+$/, '');
       if (ignoredDomains.test(clean)) {
         continue;
       }
