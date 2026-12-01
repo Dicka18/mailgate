@@ -1,7 +1,7 @@
 import type { AllowedInboxRow, Env, MessageRow, MessageSummary } from '../types.ts';
 import { buildCookie, constantTimeEqual, signToken, verifyPassword, verifyToken } from '../lib/crypto.ts';
 import { isValidEmailFormat, normalizeEmailAddress, parseAttachmentsJson } from '../lib/email-ingest.ts';
-import { errorJson, getSessionSecret, isSecureRequest, json, readJson } from '../lib/http.ts';
+import { errorJson, getSessionSecret, isSecureRequest, json, parseLimitParam, readJson } from '../lib/http.ts';
 import { buildPreview, extractVerificationLink } from '../lib/otp.ts';
 
 const INBOX_TOKEN_TTL_SECONDS = 60 * 60 * 2; // 2 hours
@@ -75,15 +75,6 @@ function parseSinceParam(raw: string | null): string | null {
     : new Date(trimmed);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
-}
-
-// ?limit= for message lists: a whole number from 1 to 100, 50 when missing or not a number. SQLite (D1) rejects a
-// fractional LIMIT with "datatype mismatch", so a value like 2.5 is truncated rather than passed through.
-function parseLimitParam(raw: string | null): number {
-  if (!raw || !raw.trim()) return 50;
-  const n = Number(raw.trim());
-  if (!Number.isFinite(n)) return 50;
-  return Math.min(Math.max(Math.trunc(n), 1), 100);
 }
 
 async function fetchInboxMessages(

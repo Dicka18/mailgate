@@ -14,7 +14,7 @@ import {
   normalizeEmailAddress,
   parseAttachmentsJson,
 } from '../lib/email-ingest.ts';
-import { errorJson, getSessionSecret, isSecureRequest, json, readJson } from '../lib/http.ts';
+import { errorJson, getSessionSecret, isSecureRequest, json, parseLimitParam, readJson } from '../lib/http.ts';
 import { buildPreview, extractVerificationLink } from '../lib/otp.ts';
 
 const ADMIN_COOKIE_NAME = 'mg_admin';
@@ -318,7 +318,7 @@ export async function handleAdminApi(
   if (pathname === '/api/admin/messages' && request.method === 'GET') {
     const url = new URL(request.url);
     const emailFilter = normalizeEmailAddress(url.searchParams.get('email') || '');
-    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 50), 1), 100);
+    const limit = parseLimitParam(url.searchParams.get('limit'));
 
     const query = emailFilter
       ? env.DB.prepare(
