@@ -11,7 +11,7 @@
  *   clear <email>                      Delete all messages for an inbox (requires MAILGATE_ADMIN_TOKEN)
  */
 
-import { MailGateClient } from './index.mjs';
+import { MailGateClient, MailGateError, MailGateTimeoutError } from './index.mjs';
 import { startMcpServer } from './mcp.mjs';
 
 function printHelp() {
@@ -20,10 +20,12 @@ function printHelp() {
 Usage:
   mailgate mcp [--url <url>] [--admin-token <token>]
   mailgate otp <email> [--since <iso>] [--sender <str>] [--password <pw>] [--timeout <ms>] [--json]
-  mailgate link <email> [--since <iso>] [--sender <str>] [--subject <str>] [--password <pw>] [--timeout <ms>]
-  mailgate messages <email> [--limit <n>] [--password <pw>]
-  mailgate simulate <email> [--from <addr>] [--subject <str>] [--body <str>]
-  mailgate clear <email>
+  mailgate link <email> [--since <iso>] [--sender <str>] [--subject <str>] [--password <pw>] [--timeout <ms>] [--json]
+  mailgate messages <email> [--limit <n>] [--password <pw>] [--json]
+  mailgate simulate <email> [--from <addr>] [--subject <str>] [--body <str>] [--json]
+  mailgate clear <email> [--json]
+
+With --json, data commands write compact JSON to stdout and JSON errors to stderr.
 
 Environment variables:
   MAILGATE_URL           Base URL of your MailGate Worker (or pass --url)
@@ -39,7 +41,7 @@ function parseArgs(argv) {
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
       const next = argv[i + 1];
-      if (!next || next.startsWith('--')) {
+      if (key === 'json' || key === 'help' || !next || next.startsWith('--')) {
         flags[key] = true;
       } else {
         flags[key] = next;
@@ -54,8 +56,32 @@ function parseArgs(argv) {
   return { positionals, flags };
 }
 
+const rawArgs = process.argv.slice(2);
+const { positionals, flags } = parseArgs(rawArgs.slice(1));
+
+function writeResult(value, plainText) {
+  const output = flags.json
+    ? JSON.stringify(value)
+    : plainText ?? JSON.stringify(value, null, 2);
+  process.stdout.write(`${output}\n`);
+}
+
+function writeError(error, prefix = '') {
+  const message = error instanceof Error ? error.message : String(error);
+  if (flags.json) {
+    const code = error instanceof MailGateError
+      ? error.code
+      : error instanceof MailGateTimeoutError ? 'TIMEOUT' : 'CLI_ERROR';
+    const details = { code, message };
+    if (error instanceof MailGateError) details.status = error.status;
+    process.stderr.write(`${JSON.stringify({ ok: false, error: details })}\n`);
+  } else {
+    process.stderr.write(`${prefix}${message}\n`);
+  }
+  process.exitCode = 1;
+}
+
 async function main() {
-  const rawArgs = process.argv.slice(2);
   const cmd = rawArgs[0];
 
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
@@ -68,7 +94,6 @@ async function main() {
     return;
   }
 
-  const { positionals, flags } = parseArgs(rawArgs.slice(1));
   if (flags.help) {
     printHelp();
     return;
@@ -77,16 +102,14 @@ async function main() {
   const baseUrl = String(flags.url || process.env.MAILGATE_URL || '').trim();
   const adminToken = String(flags['admin-token'] || process.env.MAILGATE_ADMIN_TOKEN || '').trim() || undefined;
   if (!baseUrl) {
-    process.stderr.write('Error: set MAILGATE_URL or pass --url https://mailgate.example.com\n');
-    process.exitCode = 1;
+    writeError('set MAILGATE_URL or pass --url https://mailgate.example.com', 'Error: ');
     return;
   }
 
   const client = new MailGateClient({ baseUrl, adminToken });
   const email = positionals[0];
   if (!email) {
-    process.stderr.write(`Error: missing <email> argument for "${cmd}".\n`);
-    process.exitCode = 1;
+    writeError(`missing <email> argument for "${cmd}".`, 'Error: ');
     return;
   }
 
@@ -102,11 +125,7 @@ async function main() {
       timeoutMs,
       pollIntervalMs,
     });
-    if (flags.json) {
-      process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
-    } else {
-      process.stdout.write(`${res.otpCode}\n`);
-    }
+    writeResult(res, res.otpCode);
     return;
   }
 
@@ -121,11 +140,10 @@ async function main() {
       pollIntervalMs,
     });
     if (!msg.verification_link) {
-      process.stderr.write('Error: matching email arrived, but no verification link was detected.\n');
-      process.exitCode = 1;
+      writeError('matching email arrived, but no verification link was detected.', 'Error: ');
       return;
     }
-    process.stdout.write(`${msg.verification_link}\n`);
+    writeResult(msg, msg.verification_link);
     return;
   }
 
@@ -135,7 +153,7 @@ async function main() {
       password: flags.password ? String(flags.password) : undefined,
       limit: flags.limit ? Number(flags.limit) : 20,
     });
-    process.stdout.write(`${JSON.stringify(list, null, 2)}\n`);
+    writeResult(list);
     return;
   }
 
@@ -146,21 +164,17 @@ async function main() {
       subject: flags.subject ? String(flags.subject) : undefined,
       body_text: flags.body ? String(flags.body) : undefined,
     });
-    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    writeResult(res);
     return;
   }
 
   if (cmd === 'clear') {
     const res = await client.clearMessages(email);
-    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+    writeResult(res);
     return;
   }
 
-  process.stderr.write(`Unknown command: ${cmd}\nRun "mailgate --help" for usage.\n`);
-  process.exitCode = 1;
+  writeError(`Unknown command: ${cmd}\nRun "mailgate --help" for usage.`);
 }
 
-main().catch((err) => {
-  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-  process.exitCode = 1;
-});
+main().catch((err) => writeError(err));

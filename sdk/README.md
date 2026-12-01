@@ -196,4 +196,25 @@ LINK=$(npx mailgate-sdk link e2e@example.com --subject "Sign in")
 
 # List messages as JSON
 npx mailgate-sdk messages e2e@example.com
+
+# Use compact JSON for shell pipelines
+npx mailgate-sdk otp e2e@example.com --json | jq -r '.otpCode'
+npx mailgate-sdk link e2e@example.com --json | jq -r '.verification_link'
 ```
+
+`otp`, `link`, `messages`, `simulate`, and `clear` accept `--json`. Successful
+commands print one compact JSON value followed by a newline to stdout. `otp`
+returns the OTP result, `link` returns the full matching message, `messages`
+returns an array, and the admin commands return their API response objects.
+Without `--json`, OTPs and links remain plain text and other results remain
+pretty-printed JSON. Help output and the MCP transport use their existing formats.
+
+In JSON mode, failures leave stdout empty, exit with a non-zero status, and write
+one compact error object to stderr:
+
+```json
+{"ok":false,"error":{"code":"INBOX_LOCKED","message":"Inbox is locked.","status":401}}
+```
+
+API errors retain their code and HTTP status. Polling timeouts use `TIMEOUT`;
+other CLI failures use `CLI_ERROR` and omit `status`.
