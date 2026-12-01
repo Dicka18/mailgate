@@ -81,6 +81,8 @@ export interface WaitForEmailOptions extends WaitForOtpOptions {
   subjectIncludes?: string;
 }
 
+export type WaitForMessagesOptions = Omit<WaitForOtpOptions, 'email'>;
+
 export class MailGateError extends Error {
   readonly status: number;
   readonly code: string;
@@ -102,14 +104,17 @@ export class MailGateClient {
   checkInbox(email: string): Promise<{ ok: true; allowed: boolean; requiresPassword: boolean }>;
   openInbox(
     email: string,
-    password?: string
+    password?: string,
+    options?: { signal?: AbortSignal }
   ): Promise<{
     ok: true;
     inbox: { email: string; label: string; requiresPassword: boolean };
     inboxToken: string | null;
     messages: MessageSummary[];
   }>;
-  listMessages(options: InboxQueryOptions & { limit?: number }): Promise<MessageSummary[]>;
+  listMessages(options: InboxQueryOptions & { limit?: number; signal?: AbortSignal }): Promise<MessageSummary[]>;
+  /** Wait for 1–100 matching messages and return the newest `count` summaries. */
+  waitForMessages(email: string, count: number, options?: WaitForMessagesOptions): Promise<MessageSummary[]>;
   getMessage(messageId: string, options: { email: string; password?: string }): Promise<FullMessage>;
   getLatestOtp(options: InboxQueryOptions): Promise<LatestOtpResponse>;
   waitForOtp(options: WaitForOtpOptions): Promise<LatestOtpResponse & { found: true; otpCode: string }>;

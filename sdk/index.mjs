@@ -165,8 +165,9 @@ export class MailGateClient {
    * @param {string} email
    * @param {string} [password]
    * @param {boolean} [forceRefresh]
+   * @param {AbortSignal} [signal]
    */
-  async _resolveInboxHeaders(email, password, forceRefresh = false) {
+  async _resolveInboxHeaders(email, password, forceRefresh = false, signal) {
     const key = email.trim().toLowerCase();
     const headers = {};
     if (forceRefresh) {
@@ -174,7 +175,7 @@ export class MailGateClient {
     }
     let token = this._inboxTokens.get(key);
     if (!token && password) {
-      const opened = await this.openInbox(key, password);
+      const opened = await this.openInbox(key, password, { signal });
       token = opened.inboxToken || undefined;
     }
     if (token) {
@@ -215,11 +216,13 @@ export class MailGateClient {
    * Opens an inbox and caches its signed X-Inbox-Token if password-protected.
    * @param {string} email
    * @param {string} [password]
+   * @param {{ signal?: AbortSignal }} [options]
    */
-  async openInbox(email, password = '') {
+  async openInbox(email, password = '', options = {}) {
     const res = await this._request('/api/inbox/open', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+      signal: options.signal,
     });
     if (res.inboxToken) {
       this._inboxTokens.set(email.trim().toLowerCase(), res.inboxToken);
@@ -229,7 +232,7 @@ export class MailGateClient {
 
   /**
    * Lists messages for an inbox.
-   * @param {{ email: string; password?: string; since?: Date | string | number; sender?: string; limit?: number }} options
+   * @param {{ email: string; password?: string; since?: Date | string | number; sender?: string; limit?: number; signal?: AbortSignal }} options
    */
   async listMessages(options) {
     const qs = new URLSearchParams({ email: options.email });
@@ -238,12 +241,68 @@ export class MailGateClient {
     if (options.sender) qs.set('sender', options.sender);
     if (options.limit) qs.set('limit', String(options.limit));
 
-    const headers = await this._resolveInboxHeaders(options.email, options.password);
+    const headers = await this._resolveInboxHeaders(options.email, options.password, false, options.signal);
     const res = await this._request(`/api/inbox/messages?${qs.toString()}`, {
       method: 'GET',
       headers,
+      signal: options.signal,
     });
     return res.messages;
+  }
+
+  /**
+   * Polls until at least `count` matching messages are present, returning the newest `count` summaries.
+   * @param {string} email
+   * @param {number} count Integer from 1 to 100 (the API's message-list limit).
+   * @param {{ password?: string; since?: Date | string | number; sender?: string; timeoutMs?: number; pollIntervalMs?: number; signal?: AbortSignal }} [options]
+   */
+  async waitForMessages(email, count, options = {}) {
+    if (!Number.isInteger(count) || count < 1 || count > 100) {
+      throw new RangeError('count must be an integer from 1 to 100.');
+    }
+    const timeoutMs = options.timeoutMs ?? 30_000;
+    const pollIntervalMs = options.pollIntervalMs ?? 1_500;
+    for (const [name, value, minimum] of [
+      ['timeoutMs', timeoutMs, 0], ['pollIntervalMs', pollIntervalMs, 1],
+    ]) {
+      if (!Number.isFinite(value) || value < minimum || value > 2_147_483_647) {
+        throw new RangeError(`${name} must be between ${minimum} and 2147483647 milliseconds.`);
+      }
+    }
+    options.signal?.throwIfAborted();
+
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(options.signal.reason);
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    let received = 0;
+    const timer = setTimeout(() => controller.abort(new MailGateTimeoutError(
+      `Timed out after ${timeoutMs}ms waiting for messages in ${email}: received ${received} of ${count}`
+    )), timeoutMs);
+
+    try {
+      while (true) {
+        controller.signal.throwIfAborted();
+        const messages = await this.listMessages({
+          email,
+          password: options.password,
+          since: options.since,
+          sender: options.sender,
+          limit: count,
+          signal: controller.signal,
+        });
+        controller.signal.throwIfAborted();
+        received = messages.length;
+        if (received >= count) return messages.slice(0, count);
+        await sleep(pollIntervalMs, controller.signal);
+      }
+    } catch (error) {
+      // Response parsing may wrap an abort as an API error; preserve the cancellation reason.
+      controller.signal.throwIfAborted();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   /**

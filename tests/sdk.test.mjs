@@ -253,3 +253,189 @@ test('MailGateClient surfaces structured MailGateError on invalid credentials', 
     await srv.close();
   }
 });
+
+test('waitForMessages polls for a batch with filters and reuses the inbox token', async () => {
+  const since = new Date('2026-11-01T00:00:00Z');
+  let opens = 0;
+  let polls = 0;
+  const messages = [{ id: 'verification' }, { id: 'welcome' }];
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async (input, init) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/inbox/open') {
+        opens += 1;
+        assert.deepEqual(JSON.parse(init.body), { email: 'qa@example.com', password: 'test-password' });
+        return Response.json({ ok: true, inboxToken: 'test-inbox-token' });
+      }
+      assert.equal(url.pathname, '/api/inbox/messages');
+      assert.equal(url.searchParams.get('email'), 'qa@example.com');
+      assert.equal(url.searchParams.get('since'), since.toISOString());
+      assert.equal(url.searchParams.get('sender'), 'auth@example.com');
+      assert.equal(url.searchParams.get('limit'), '2');
+      assert.equal(init.headers.get('X-Inbox-Token'), 'test-inbox-token');
+      polls += 1;
+      return Response.json({ ok: true, messages: polls < 3 ? messages.slice(1) : messages });
+    },
+  });
+
+  assert.deepEqual(await client.waitForMessages('qa@example.com', 2, {
+    password: 'test-password', since, sender: 'auth@example.com', pollIntervalMs: 1,
+  }), messages);
+  assert.equal(opens, 1);
+  assert.equal(polls, 3);
+});
+
+test('waitForMessages handles an immediately available batch and the API limit', async () => {
+  for (const count of [1, 100]) {
+    const messages = Array.from({ length: count }, (_, i) => ({ id: `msg-${i}` }));
+    const client = new MailGateClient({
+      baseUrl: 'https://mailgate.example.com',
+      fetch: async (input) => {
+        assert.equal(new URL(input).searchParams.get('limit'), String(count));
+        return Response.json({ ok: true, messages });
+      },
+    });
+    assert.deepEqual(await client.waitForMessages('qa@example.com', count), messages);
+  }
+});
+
+test('waitForMessages timeout reports the latest count without counting repeated polls twice', async () => {
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async () => Response.json({ ok: true, messages: [{ id: 'welcome' }] }),
+  });
+  await assert.rejects(
+    client.waitForMessages('qa@example.com', 2, { timeoutMs: 30, pollIntervalMs: 1 }),
+    (err) => err instanceof MailGateTimeoutError && /received 1 of 2/.test(err.message)
+  );
+});
+
+test('waitForMessages rejects invalid counts without making a request', async () => {
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async () => assert.fail('invalid count must not make a request'),
+  });
+  for (const count of [0, -1, 1.5, 101, NaN, Infinity]) {
+    await assert.rejects(client.waitForMessages('qa@example.com', count), RangeError);
+  }
+});
+
+test('waitForMessages rejects invalid timer durations without making a request', async () => {
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async () => assert.fail('invalid duration must not make a request'),
+  });
+  for (const options of [
+    { timeoutMs: -1 }, { timeoutMs: NaN }, { timeoutMs: Infinity },
+    { timeoutMs: 2_147_483_648 }, { pollIntervalMs: 0 }, { pollIntervalMs: Infinity },
+  ]) {
+    await assert.rejects(client.waitForMessages('qa@example.com', 2, options), RangeError);
+  }
+});
+
+test('waitForMessages respects a signal aborted before polling', async () => {
+  const controller = new AbortController();
+  const reason = new Error('test cancelled');
+  controller.abort(reason);
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async () => assert.fail('an aborted wait must not make a request'),
+  });
+  await assert.rejects(
+    client.waitForMessages('qa@example.com', 2, { signal: controller.signal }),
+    (err) => err === reason
+  );
+});
+
+test('waitForMessages aborts during the polling delay', { timeout: 1000 }, async () => {
+  const controller = new AbortController();
+  const reason = new Error('test cancelled');
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async () => {
+      setImmediate(() => controller.abort(reason));
+      return Response.json({ ok: true, messages: [] });
+    },
+  });
+  await assert.rejects(
+    client.waitForMessages('qa@example.com', 2, {
+      signal: controller.signal, pollIntervalMs: 5000,
+    }),
+    (err) => err === reason
+  );
+});
+
+for (const password of [undefined, 'test-password']) {
+  test(`waitForMessages cancels an in-flight ${password ? 'authentication' : 'list'} request`,
+    { timeout: 1000 }, async () => {
+      const controller = new AbortController();
+      const reason = new Error('test cancelled');
+      const client = new MailGateClient({
+        baseUrl: 'https://mailgate.example.com',
+        fetch: async (input, init) => {
+          assert.equal(new URL(input).pathname, password ? '/api/inbox/open' : '/api/inbox/messages');
+          assert.ok(init.signal instanceof AbortSignal);
+          return new Promise((resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+            controller.abort(reason);
+          });
+        },
+      });
+      await assert.rejects(
+        client.waitForMessages('qa@example.com', 2, { password, signal: controller.signal }),
+        (err) => err === reason
+      );
+    });
+}
+
+test('waitForMessages times out an in-flight request', { timeout: 1000 }, async () => {
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async (input, init) => {
+      assert.ok(init.signal instanceof AbortSignal);
+      return new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      });
+    },
+  });
+  await assert.rejects(
+    client.waitForMessages('qa@example.com', 2, { timeoutMs: 20 }),
+    (err) => err instanceof MailGateTimeoutError && /received 0 of 2/.test(err.message)
+  );
+});
+
+test('waitForMessages preserves cancellation while reading the response body', { timeout: 1000 }, async () => {
+  const controller = new AbortController();
+  const reason = new Error('test cancelled');
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async (input, init) => new Response(new ReadableStream({
+      start(stream) {
+        init.signal.addEventListener('abort', () => {
+          stream.error(new DOMException('The response was aborted', 'AbortError'));
+        }, { once: true });
+        setImmediate(() => controller.abort(reason));
+      },
+    })),
+  });
+  await assert.rejects(
+    client.waitForMessages('qa@example.com', 2, { signal: controller.signal }),
+    (err) => err === reason
+  );
+});
+
+test('waitForMessages surfaces API errors without retrying', async () => {
+  let polls = 0;
+  const client = new MailGateClient({
+    baseUrl: 'https://mailgate.example.com',
+    fetch: async () => {
+      polls += 1;
+      return Response.json({ ok: false, error: { code: 'PASSWORD_REQUIRED', message: 'Password required' } },
+        { status: 401 });
+    },
+  });
+  await assert.rejects(client.waitForMessages('qa@example.com', 2),
+    (err) => err instanceof MailGateError && err.status === 401 && err.code === 'PASSWORD_REQUIRED');
+  assert.equal(polls, 1);
+});

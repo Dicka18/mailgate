@@ -136,6 +136,28 @@ const msg = await mailgate.waitForEmail({
 console.log(msg.verification_link);
 ```
 
+For a flow that sends several emails, use `waitForMessages(email, count, options)`:
+
+```ts
+const since = new Date(); // Capture before triggering the signup flow.
+const abortController = new AbortController();
+// Trigger signup here, then wait for both the welcome and verification emails.
+const messages = await mailgate.waitForMessages('e2e@example.com', 2, {
+  since,
+  timeoutMs: 30_000,
+  pollIntervalMs: 1_500,
+  signal: abortController.signal, // Optional AbortController owned by your test.
+});
+```
+
+The method returns the newest `count` message summaries from a single poll, in server order.
+`count` must be an integer from 1 to 100, matching the API's list limit. `password`, `since`,
+and `sender` work as they do in `listMessages`; omit `since` to include existing messages.
+A timeout throws `MailGateTimeoutError` with the number received versus expected. Cancellation
+and the timeout also stop in-flight inbox authentication and list requests. Defaults are 30 seconds
+and a 1.5-second polling interval; `timeoutMs` must be nonnegative and `pollIntervalMs` at least 1,
+with both finite and at most 2,147,483,647 milliseconds.
+
 ---
 
 ## 5. Webhook Signature Verification
