@@ -104,7 +104,14 @@ Then enable **Cloudflare Email Routing** on your domain:
 
 ## MCP Server for Claude Code & AI Agents
 
-If you use Claude Code, Cursor, or another MCP-compatible coding agent to test web apps in a browser, the agent usually gets stuck at email OTP or magic-link screens. `mailgate-sdk` bundles a zero-dependency stdio MCP server (`mailgate-mcp`) that exposes `mailgate_wait_for_otp`, `mailgate_wait_for_email`, `mailgate_list_messages`, `mailgate_create_inbox`, `mailgate_clear_messages`, and `mailgate_simulate_email`.
+If you use Claude Code, Cursor, or another MCP-compatible coding agent to test web apps in a browser, the agent usually gets stuck at email OTP or magic-link screens. `mailgate-sdk` bundles a zero-dependency stdio MCP server (`mailgate-mcp`) that exposes `mailgate_wait_for_otp`, `mailgate_wait_for_email`, `mailgate_list_messages`, `mailgate_search_messages`, `mailgate_create_inbox`, `mailgate_clear_messages`, and `mailgate_simulate_email`.
+
+`mailgate_search_messages` searches the newest 100 inbox messages using optional
+case-insensitive `from` and `subject` substring filters and a `hasOtp` boolean.
+Filters combine with AND; `hasOtp: false` selects messages without an OTP.
+Pass `email`, an optional inbox `password`, and `limit` (1–100, default 20) to
+receive `{count, messages}`. The result limit applies after filtering, and
+messages remain in newest-first order.
 
 Add it to Claude Code in one command:
 

@@ -96,6 +96,24 @@ const TOOLS = [
     },
   },
   {
+    name: 'mailgate_search_messages',
+    description:
+      'Search the newest 100 messages in a MailGate inbox by sender, subject, and OTP presence. All supplied filters must match.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        email: { type: 'string', description: 'Recipient inbox address.' },
+        password: { type: 'string', description: 'Optional inbox password if locked.' },
+        from: { type: 'string', description: 'Optional case-insensitive substring filter on the sender address.' },
+        subject: { type: 'string', description: 'Optional case-insensitive subject substring filter.' },
+        hasOtp: { type: 'boolean', description: 'True returns messages with an OTP; false returns messages without an OTP.' },
+        limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max matching messages to return (default: 20).' },
+      },
+      required: ['email'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'mailgate_get_message',
     description: 'Read a full stored message by ID, including attachment metadata.',
     inputSchema: {
@@ -231,6 +249,39 @@ async function callTool(client, name, args = {}) {
         sender: args.sender ? String(args.sender) : undefined,
         limit: typeof args.limit === 'number' ? args.limit : 20,
       });
+      return toolResult({ count: messages.length, messages });
+    }
+
+    case 'mailgate_search_messages': {
+      if (typeof args.email !== 'string' || !args.email.trim()) {
+        return toolResult('Missing or invalid argument: email must be a non-empty string.', true);
+      }
+      for (const key of ['from', 'subject', 'password']) {
+        if (args[key] !== undefined && typeof args[key] !== 'string') {
+          return toolResult(`Invalid argument: ${key} must be a string.`, true);
+        }
+      }
+      if (args.hasOtp !== undefined && typeof args.hasOtp !== 'boolean') {
+        return toolResult('Invalid argument: hasOtp must be a boolean.', true);
+      }
+      const limit = args.limit === undefined ? 20 : args.limit;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return toolResult('Invalid argument: limit must be an integer between 1 and 100.', true);
+      }
+
+      const from = args.from?.toLowerCase();
+      const subject = args.subject?.toLowerCase();
+      // Fetch the full recent window before applying filters and the result cap.
+      const recent = await client.listMessages({
+        email: args.email.trim(),
+        password: args.password,
+        limit: 100,
+      });
+      const messages = recent.filter((message) =>
+        (!from || message.sender.toLowerCase().includes(from)) &&
+        (!subject || message.subject.toLowerCase().includes(subject)) &&
+        (args.hasOtp === undefined || Boolean(message.otp_code) === args.hasOtp)
+      ).slice(0, limit);
       return toolResult({ count: messages.length, messages });
     }
 

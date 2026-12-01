@@ -11,12 +11,13 @@ const CLI_PATH = path.resolve(__dirname, '../sdk/cli.mjs');
 
 /**
  * Starts an HTTP mock for the MailGate MCP integration test.
- * @returns {Promise<{ baseUrl: string, getLastAdminToken: () => string, close: () => Promise<void> }>}
  */
-function startMockServer() {
+function startMockServer({ messages, locked = false, apiError = false } = {}) {
   let lastAdminToken = '';
-  const server = http.createServer((req, res) => {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
+    requests.push({ path: url.pathname, query: url.searchParams, token: req.headers['x-inbox-token'] });
     const send = (status, body) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(body));
@@ -41,11 +42,23 @@ function startMockServer() {
         },
       });
     }
+    if (url.pathname === '/api/inbox/open') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const credentials = JSON.parse(body);
+      if (credentials.email !== 'qa@example.com' || credentials.password !== 'placeholder-password') {
+        return send(401, { ok: false, error: { code: 'UNAUTHORIZED', message: 'Invalid inbox password.' } });
+      }
+      return send(200, { ok: true, inboxToken: 'placeholder-inbox-token' });
+    }
     if (url.pathname === '/api/inbox/messages') {
+      if (apiError || (locked && req.headers['x-inbox-token'] !== 'placeholder-inbox-token')) {
+        return send(403, { ok: false, error: { code: 'FORBIDDEN', message: 'Inbox access denied.' } });
+      }
       return send(200, {
         ok: true,
         email: url.searchParams.get('email'),
-        messages: [
+        messages: messages ? messages.slice(0, Number(url.searchParams.get('limit') || 20)) : [
           {
             id: 'm2',
             recipient_email: url.searchParams.get('email'),
@@ -95,6 +108,7 @@ function startMockServer() {
       resolve({
         baseUrl: `http://127.0.0.1:${port}`,
         getLastAdminToken: () => lastAdminToken,
+        requests,
         close: () => new Promise((r) => server.close(() => r())),
       });
     });
@@ -102,15 +116,14 @@ function startMockServer() {
 }
 
 /**
- * Verifies the MCP stdio tools against the local HTTP mock.
- * @returns {Promise<void>}
+ * Starts an MCP subprocess and exposes JSON-RPC calls for integration tests.
+ * @param {string} baseUrl Local mock server URL.
  */
-async function testMcpStdioServer() {
-  const srv = await startMockServer();
+function startMcpClient(baseUrl) {
   const child = spawn(process.execPath, [CLI_PATH, 'mcp'], {
     env: {
       ...process.env,
-      MAILGATE_URL: srv.baseUrl,
+      MAILGATE_URL: baseUrl,
       MAILGATE_ADMIN_TOKEN: 'adm-secret-token',
     },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -138,6 +151,22 @@ async function testMcpStdioServer() {
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
     });
 
+  return {
+    child,
+    rpc,
+    close() {
+      child.stdin.end();
+      child.kill();
+      rl.close();
+    },
+  };
+}
+
+async function testMcpStdioServer() {
+  const srv = await startMockServer();
+  const client = startMcpClient(srv.baseUrl);
+  const { child, rpc } = client;
+
   try {
     const init = await rpc(1, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
     assert.equal(init.result.serverInfo.name, 'mailgate-mcp');
@@ -147,11 +176,18 @@ async function testMcpStdioServer() {
 
     const list = await rpc(2, 'tools/list');
     const names = list.result.tools.map((t) => t.name);
-    assert.equal(names.length, 8);
+    assert.equal(names.length, 9);
     assert.ok(names.includes('mailgate_wait_for_otp'));
     assert.ok(names.includes('mailgate_wait_for_email'));
     const getMessageTool = list.result.tools.find((t) => t.name === 'mailgate_get_message');
     assert.deepEqual(getMessageTool.inputSchema.required, ['email', 'messageId']);
+    const searchTool = list.result.tools.find((t) => t.name === 'mailgate_search_messages');
+    assert.deepEqual(searchTool.inputSchema.required, ['email']);
+    assert.equal(searchTool.inputSchema.additionalProperties, false);
+    assert.equal(searchTool.inputSchema.properties.hasOtp.type, 'boolean');
+    assert.equal(searchTool.inputSchema.properties.limit.type, 'integer');
+    assert.equal(searchTool.inputSchema.properties.limit.minimum, 1);
+    assert.equal(searchTool.inputSchema.properties.limit.maximum, 100);
 
     const otpCall = await rpc(3, 'tools/call', {
       name: 'mailgate_wait_for_otp',
@@ -204,11 +240,132 @@ async function testMcpStdioServer() {
     });
     assert.equal(missingMessageIdCall.result.isError, true);
   } finally {
-    child.stdin.end();
-    child.kill();
-    rl.close();
+    client.close();
     await srv.close();
   }
 }
 
 test('MailGate MCP stdio server handles initialize, tools/list, and tools/call end-to-end', testMcpStdioServer);
+
+const SEARCH_MESSAGES = [
+  { id: 's1', sender: 'news@example.com', subject: 'Weekly updates', otp_code: null },
+  { id: 's2', sender: 'auth@example.com', subject: 'Sign in link', otp_code: null },
+  { id: 's3', sender: 'AUTH@example.com', subject: 'Verify account', otp_code: '551209' },
+  { id: 's4', sender: 'billing@example.com', subject: 'Invoice: verify payment', otp_code: '112233' },
+  { id: 's5', sender: 'auth@example.com', subject: 'VERIFY backup account', otp_code: '778899' },
+  { id: 's6', sender: 'auth@example.com', subject: 'Verify email link', otp_code: '' },
+];
+
+for (const [name, filters, ids] of [
+  ['no filters', {}, ['s1', 's2', 's3', 's4', 's5', 's6']],
+  ['sender substring', { from: 'AUTH@' }, ['s2', 's3', 's5', 's6']],
+  ['subject substring', { subject: 'VERIFY' }, ['s3', 's4', 's5', 's6']],
+  ['OTP present', { hasOtp: true }, ['s3', 's4', 's5']],
+  ['OTP absent', { hasOtp: false }, ['s1', 's2', 's6']],
+  ['combined filters before limit', { from: 'auth', subject: 'verify', hasOtp: true, limit: 1 }, ['s3']],
+  ['result limit', { limit: 2 }, ['s1', 's2']],
+  ['no matches', { subject: 'unmatched' }, []],
+]) {
+  test(`MCP search supports ${name} and keeps newest-first order`, async () => {
+    const srv = await startMockServer({ messages: SEARCH_MESSAGES });
+    const client = startMcpClient(srv.baseUrl);
+    try {
+      const response = await client.rpc(1, 'tools/call', {
+        name: 'mailgate_search_messages',
+        arguments: { email: 'qa@example.com', ...filters },
+      });
+      assert.equal(response.result.isError, undefined);
+      const data = JSON.parse(response.result.content[0].text);
+      assert.equal(data.count, ids.length);
+      assert.deepEqual(data.messages.map((message) => message.id), ids);
+      assert.equal(srv.requests.length, 1);
+      assert.equal(srv.requests[0].path, '/api/inbox/messages');
+      assert.equal(srv.requests[0].query.get('limit'), '100');
+      assert.equal(srv.requests[0].query.get('email'), 'qa@example.com');
+    } finally {
+      client.close();
+      await srv.close();
+    }
+  });
+}
+
+test('MCP search defaults to 20 matches and accepts the maximum limit', async () => {
+  const messages = Array.from({ length: 100 }, (_, i) => ({ ...SEARCH_MESSAGES[0], id: `message-${i}` }));
+  const srv = await startMockServer({ messages });
+  const client = startMcpClient(srv.baseUrl);
+  try {
+    const defaults = await client.rpc(1, 'tools/call', {
+      name: 'mailgate_search_messages', arguments: { email: 'qa@example.com' },
+    });
+    const defaultData = JSON.parse(defaults.result.content[0].text);
+    assert.equal(defaultData.count, 20);
+    assert.equal(defaultData.messages[19].id, 'message-19');
+    const maximum = await client.rpc(2, 'tools/call', {
+      name: 'mailgate_search_messages', arguments: { email: 'qa@example.com', limit: 100 },
+    });
+    assert.equal(JSON.parse(maximum.result.content[0].text).count, 100);
+  } finally {
+    client.close();
+    await srv.close();
+  }
+});
+
+test('MCP search unlocks password-protected inboxes through the SDK', async () => {
+  const srv = await startMockServer({ messages: SEARCH_MESSAGES, locked: true });
+  const client = startMcpClient(srv.baseUrl);
+  try {
+    const response = await client.rpc(1, 'tools/call', {
+      name: 'mailgate_search_messages',
+      arguments: { email: ' qa@example.com ', password: 'placeholder-password', hasOtp: true },
+    });
+    assert.equal(response.result.isError, undefined);
+    assert.equal(JSON.parse(response.result.content[0].text).count, 3);
+    assert.deepEqual(srv.requests.map((request) => request.path), ['/api/inbox/open', '/api/inbox/messages']);
+    assert.equal(srv.requests[1].token, 'placeholder-inbox-token');
+  } finally {
+    client.close();
+    await srv.close();
+  }
+});
+
+test('MCP search surfaces API errors as tool errors', async () => {
+  const srv = await startMockServer({ apiError: true });
+  const client = startMcpClient(srv.baseUrl);
+  try {
+    const response = await client.rpc(1, 'tools/call', {
+      name: 'mailgate_search_messages', arguments: { email: 'qa@example.com' },
+    });
+    assert.equal(response.result.isError, true);
+    assert.match(response.result.content[0].text, /Inbox access denied/);
+  } finally {
+    client.close();
+    await srv.close();
+  }
+});
+
+test('MCP search rejects invalid filters before making HTTP requests', async (t) => {
+  const srv = await startMockServer();
+  const client = startMcpClient(srv.baseUrl);
+  let id = 0;
+  try {
+    for (const [name, args] of [
+      ['missing email', {}],
+      ['blank email', { email: ' ' }],
+      ['non-string email', { email: 42 }],
+      ['non-string sender', { email: 'qa@example.com', from: 42 }],
+      ['non-string subject', { email: 'qa@example.com', subject: [] }],
+      ['non-string password', { email: 'qa@example.com', password: false }],
+      ['non-boolean OTP filter', { email: 'qa@example.com', hasOtp: 'false' }],
+      ...[0, -1, 1.5, 101, '2', null].map((limit) => [`invalid limit ${JSON.stringify(limit)}`, { email: 'qa@example.com', limit }]),
+    ]) {
+      await t.test(name, async () => {
+        const response = await client.rpc(++id, 'tools/call', { name: 'mailgate_search_messages', arguments: args });
+        assert.equal(response.result.isError, true);
+      });
+    }
+    assert.equal(srv.requests.length, 0);
+  } finally {
+    client.close();
+    await srv.close();
+  }
+});
