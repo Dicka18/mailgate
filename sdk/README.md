@@ -50,6 +50,7 @@ claude mcp add mailgate \
 - `mailgate_get_message`: read a message by ID, including its full text body and attachment metadata
 - `mailgate_create_inbox`: allowlist a new inbox (`MAILGATE_ADMIN_TOKEN` required)
 - `mailgate_clear_messages`: purge stored messages before a fresh test (`MAILGATE_ADMIN_TOKEN` required)
+- `mailgate_delete_message`: delete a single stored message by `messageId` (`MAILGATE_ADMIN_TOKEN` required)
 - `mailgate_simulate_email`: inject a simulated RFC822 message (`MAILGATE_ADMIN_TOKEN` required)
 
 ---

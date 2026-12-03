@@ -99,6 +99,14 @@ function startMockServer({ messages, locked = false, apiError = false } = {}) {
         result: { stored: true, id: 'sim-1', recipientEmail: 'qa@example.com', otpCode: '334455' },
       });
     }
+    const adminDeleteMatch = url.pathname.match(/^\/api\/admin\/messages\/([a-zA-Z0-9_-]+)$/);
+    if (adminDeleteMatch && req.method === 'DELETE') {
+      lastAdminToken = String(req.headers['x-admin-token'] || '');
+      if (lastAdminToken !== 'adm-secret-token') {
+        return send(401, { ok: false, error: { code: 'ADMIN_UNAUTHORIZED', message: 'Invalid admin token.' } });
+      }
+      return send(200, { ok: true, deletedId: adminDeleteMatch[1] });
+    }
     return send(404, { ok: false, error: { code: 'NOT_FOUND', message: 'Not found' } });
   });
 
@@ -119,13 +127,14 @@ function startMockServer({ messages, locked = false, apiError = false } = {}) {
  * Starts an MCP subprocess and exposes JSON-RPC calls for integration tests.
  * @param {string} baseUrl Local mock server URL.
  */
-function startMcpClient(baseUrl) {
+function startMcpClient(baseUrl, adminToken = 'adm-secret-token') {
+  const env = {
+    ...process.env,
+    MAILGATE_URL: baseUrl,
+    MAILGATE_ADMIN_TOKEN: adminToken,
+  };
   const child = spawn(process.execPath, [CLI_PATH, 'mcp'], {
-    env: {
-      ...process.env,
-      MAILGATE_URL: baseUrl,
-      MAILGATE_ADMIN_TOKEN: 'adm-secret-token',
-    },
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
@@ -176,9 +185,13 @@ async function testMcpStdioServer() {
 
     const list = await rpc(2, 'tools/list');
     const names = list.result.tools.map((t) => t.name);
-    assert.equal(names.length, 9);
+    assert.equal(names.length, 10);
     assert.ok(names.includes('mailgate_wait_for_otp'));
     assert.ok(names.includes('mailgate_wait_for_email'));
+    assert.ok(names.includes('mailgate_delete_message'));
+    const deleteTool = list.result.tools.find((t) => t.name === 'mailgate_delete_message');
+    assert.deepEqual(deleteTool.inputSchema.required, ['messageId']);
+    assert.equal(deleteTool.inputSchema.additionalProperties, false);
     const getMessageTool = list.result.tools.find((t) => t.name === 'mailgate_get_message');
     assert.deepEqual(getMessageTool.inputSchema.required, ['email', 'messageId']);
     const searchTool = list.result.tools.find((t) => t.name === 'mailgate_search_messages');
@@ -363,6 +376,58 @@ test('MCP search rejects invalid filters before making HTTP requests', async (t)
         assert.equal(response.result.isError, true);
       });
     }
+    assert.equal(srv.requests.length, 0);
+  } finally {
+    client.close();
+    await srv.close();
+  }
+});
+
+test('MCP mailgate_delete_message deletes a message by ID and validates inputs', async (t) => {
+  const srv = await startMockServer();
+  const client = startMcpClient(srv.baseUrl);
+  let id = 0;
+  try {
+    const okCall = await client.rpc(++id, 'tools/call', {
+      name: 'mailgate_delete_message',
+      arguments: { email: 'qa@example.com', messageId: 'm2' },
+    });
+    assert.equal(okCall.result.isError, undefined);
+    assert.deepEqual(JSON.parse(okCall.result.content[0].text), { ok: true, deletedId: 'm2' });
+    assert.equal(srv.getLastAdminToken(), 'adm-secret-token');
+
+    for (const [label, args] of [
+      ['missing messageId', {}],
+      ['blank messageId', { messageId: '   ' }],
+      ['non-string messageId', { messageId: 123 }],
+      ['path traversal messageId', { messageId: '../other' }],
+      ['blank email', { messageId: 'm2', email: ' ' }],
+    ]) {
+      await t.test(label, async () => {
+        const res = await client.rpc(++id, 'tools/call', {
+          name: 'mailgate_delete_message',
+          arguments: args,
+        });
+        assert.equal(res.result.isError, true);
+      });
+    }
+    assert.equal(srv.requests.length, 1);
+  } finally {
+    client.close();
+    await srv.close();
+  }
+});
+
+test('MCP mailgate_delete_message surfaces missing admin token as a tool error', async () => {
+  const srv = await startMockServer();
+  const client = startMcpClient(srv.baseUrl, '');
+  try {
+    const res = await client.rpc(1, 'tools/call', {
+      name: 'mailgate_delete_message',
+      arguments: { messageId: 'm2' },
+    });
+    assert.equal(res.result.isError, true);
+    assert.match(res.result.content[0].text, /adminToken/);
     assert.equal(srv.requests.length, 0);
   } finally {
     client.close();
