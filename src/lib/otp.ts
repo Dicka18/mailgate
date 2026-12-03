@@ -240,6 +240,14 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
     }
   }
 
+  // 1c. Hyphenated multi-word login codes (e.g., Notion temporary login codes like coral-tiger-maple-stone)
+  const wordCodeMatch = plainBody.match(
+    /(?:temporary\s+login\s+code|login\s+code|sign[-\s]?in\s+code)(?:[\s:=\-\u2013\u2014]{1,4}(?:is|are)){0,2}[\s:=\-\u2013\u2014]{0,6}([a-z]{2,16}-[a-z]{2,16}-[a-z]{2,16}(?:-[a-z]{2,16})?)(?![a-zA-Z0-9-])/i
+  );
+  if (wordCodeMatch?.[1]) {
+    return wordCodeMatch[1].toLowerCase();
+  }
+
   // 2. 6-digit or 3-3 hyphenated code in the subject line
   const subjectSix = subject.match(/\b(\d{3}[-\s]\d{3}|\d{6})\b/);
   if (subjectSix?.[1]) {
