@@ -189,6 +189,9 @@ Pass `maxDriftSeconds` to use a different replay window.
 ```bash
 export MAILGATE_URL=https://mailgate.example.com
 
+# Check server connectivity, latency, and admin token configuration
+npx mailgate-sdk doctor --url https://mailgate.example.com
+
 # Wait for the newest OTP and print only the code to stdout
 OTP=$(npx mailgate-sdk otp e2e@example.com --timeout 30000)
 

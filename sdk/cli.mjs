@@ -4,6 +4,7 @@
  *
  * Commands:
  *   mcp                                Start the stdio MCP server (for Claude Code / Cursor)
+ *   doctor                             Verify MailGate connectivity, latency, and admin token
  *   otp <email>                        Wait for the newest OTP code and print it to stdout
  *   link <email>                       Wait for a matching email and print its verification link
  *   messages <email>                   Print recent messages as JSON
@@ -19,6 +20,7 @@ function printHelp() {
 
 Usage:
   mailgate mcp [--url <url>] [--admin-token <token>]
+  mailgate doctor [--url <url>] [--admin-token <token>] [--json]
   mailgate otp <email> [--since <iso>] [--sender <str>] [--password <pw>] [--timeout <ms>] [--json]
   mailgate link <email> [--since <iso>] [--sender <str>] [--subject <str>] [--password <pw>] [--timeout <ms>] [--json]
   mailgate messages <email> [--limit <n>] [--password <pw>] [--json]
@@ -29,7 +31,7 @@ With --json, data commands write compact JSON to stdout and JSON errors to stder
 
 Environment variables:
   MAILGATE_URL           Base URL of your MailGate Worker (or pass --url)
-  MAILGATE_ADMIN_TOKEN   Admin token for simulate/clear (or pass --admin-token)
+  MAILGATE_ADMIN_TOKEN   Admin token for doctor/simulate/clear (or pass --admin-token)
 `);
 }
 
@@ -81,6 +83,100 @@ function writeError(error, prefix = '') {
   process.exitCode = 1;
 }
 
+function maskSecret(token) {
+  if (!token) return null;
+  if (token.length <= 4) return '****';
+  return `****${token.slice(-4)}`;
+}
+
+async function runDoctor(client, adminToken) {
+  const healthCheck = { ok: false, latencyMs: null, service: null, version: null, error: null };
+  const start = performance.now();
+  try {
+    const res = await client.health();
+    healthCheck.latencyMs = Math.round(performance.now() - start);
+    healthCheck.ok = res?.ok === true;
+    healthCheck.service = res?.service ?? null;
+    healthCheck.version = res?.version ?? null;
+    if (!healthCheck.ok) {
+      healthCheck.error = 'Health endpoint did not return ok=true.';
+    }
+  } catch (err) {
+    healthCheck.latencyMs = Math.round(performance.now() - start);
+    healthCheck.error = err instanceof Error ? err.message : String(err);
+  }
+
+  const maskedToken = maskSecret(adminToken);
+  const authCheck = {
+    status: adminToken ? 'fail' : 'skipped',
+    ok: !adminToken,
+    maskedToken,
+    error: null,
+  };
+
+  if (adminToken) {
+    if (!healthCheck.ok) {
+      authCheck.error = 'Skipped authentication check because server health check failed.';
+    } else {
+      try {
+        const session = await client._request('/api/admin/session', {
+          method: 'GET',
+          headers: { 'X-Admin-Token': adminToken },
+        });
+        if (session?.authenticated === true) {
+          authCheck.status = 'pass';
+          authCheck.ok = true;
+        } else {
+          authCheck.status = 'fail';
+          authCheck.ok = false;
+          authCheck.error = session?.configured === false
+            ? 'ADMIN_TOKEN is not configured on the MailGate server.'
+            : 'Token was rejected by the MailGate server.';
+        }
+      } catch (err) {
+        authCheck.status = 'fail';
+        authCheck.ok = false;
+        authCheck.error = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  const ok = healthCheck.ok && authCheck.ok;
+  const report = {
+    ok,
+    url: client.baseUrl,
+    health: healthCheck,
+    auth: authCheck,
+  };
+
+  if (flags.json) {
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+  } else {
+    const healthMeta = [
+      healthCheck.latencyMs !== null ? `${healthCheck.latencyMs}ms` : null,
+      healthCheck.service && healthCheck.version ? `${healthCheck.service} ${healthCheck.version}` : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const healthLine = healthCheck.ok
+      ? `PASS (${client.baseUrl}${healthMeta ? `, ${healthMeta}` : ''})`
+      : `FAIL (${healthCheck.error || 'unreachable'})`;
+    let authLine;
+    if (authCheck.status === 'skipped') {
+      authLine = 'SKIPPED (no MAILGATE_ADMIN_TOKEN provided)';
+    } else if (authCheck.status === 'pass') {
+      authLine = `PASS (token ${maskedToken})`;
+    } else {
+      authLine = `FAIL (token ${maskedToken}: ${authCheck.error || 'unauthorized'})`;
+    }
+    process.stdout.write(`MailGate Doctor\n- Server: ${healthLine}\n- Auth:   ${authLine}\n`);
+  }
+
+  if (!ok) {
+    process.exitCode = 1;
+  }
+}
+
 async function main() {
   const cmd = rawArgs[0];
 
@@ -99,14 +195,27 @@ async function main() {
     return;
   }
 
-  const baseUrl = String(flags.url || process.env.MAILGATE_URL || '').trim();
-  const adminToken = String(flags['admin-token'] || process.env.MAILGATE_ADMIN_TOKEN || '').trim() || undefined;
+  const rawUrl = typeof flags.url === 'string' ? flags.url : process.env.MAILGATE_URL || '';
+  const baseUrl = String(rawUrl).trim();
+  const rawToken =
+    (typeof flags['admin-token'] === 'string' && flags['admin-token']) ||
+    (typeof flags['api-key'] === 'string' && flags['api-key']) ||
+    process.env.MAILGATE_ADMIN_TOKEN ||
+    process.env.MAILGATE_API_KEY ||
+    '';
+  const adminToken = String(rawToken).trim() || undefined;
   if (!baseUrl) {
     writeError('set MAILGATE_URL or pass --url https://mailgate.example.com', 'Error: ');
     return;
   }
 
   const client = new MailGateClient({ baseUrl, adminToken });
+
+  if (cmd === 'doctor') {
+    await runDoctor(client, adminToken);
+    return;
+  }
+
   const email = positionals[0];
   if (!email) {
     writeError(`missing <email> argument for "${cmd}".`, 'Error: ');
