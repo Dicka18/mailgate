@@ -114,7 +114,24 @@ cy.waitForOtp({
 
 Pass `email` to each command or set it once as `defaultEmail`. The `since`, `sender`, timeout and other inbox options are passed to the client. Cypress is provided by your test suite; this helper adds no SDK dependency.
 
-## 4. Direct Client API (`MailGateClient`)
+---
+
+## 4. Puppeteer Helper (`mailgate-sdk/puppeteer`)
+
+Use `createPuppeteerInbox` or `waitForOtpAndFill` with any Puppeteer `page` instance (zero runtime dependency on `puppeteer`):
+
+```js
+import { MailGateClient } from 'mailgate-sdk';
+import { createPuppeteerInbox } from 'mailgate-sdk/puppeteer';
+
+const client = new MailGateClient({ baseUrl: process.env.MAILGATE_URL });
+const inbox = createPuppeteerInbox(client, { defaultEmail: 'e2e@example.com' });
+
+await page.click('button[type="submit"]');
+await inbox.waitForOtpAndFill(page, 'input[name="otp"]', { sender: 'no-reply@example.com' });
+```
+
+## 5. Direct Client API (`MailGateClient`)
 
 ```ts
 import { MailGateClient } from 'mailgate-sdk';
