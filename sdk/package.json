@@ -33,6 +33,10 @@
       "types": "./cypress.d.ts",
       "import": "./cypress.mjs"
     },
+    "./matchers": {
+      "types": "./matchers.d.ts",
+      "import": "./matchers.mjs"
+    },
     "./mcp": {
       "import": "./mcp.mjs"
     }
@@ -44,6 +48,8 @@
     "playwright.d.ts",
     "cypress.mjs",
     "cypress.d.ts",
+    "matchers.mjs",
+    "matchers.d.ts",
     "cli.mjs",
     "mcp.mjs",
     "README.md",

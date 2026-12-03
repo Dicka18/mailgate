@@ -114,7 +114,30 @@ cy.waitForOtp({
 
 Pass `email` to each command or set it once as `defaultEmail`. The `since`, `sender`, timeout and other inbox options are passed to the client. Cypress is provided by your test suite; this helper adds no SDK dependency.
 
-## 4. Direct Client API (`MailGateClient`)
+---
+
+## 4. Vitest / Jest Custom Matchers (`mailgate-sdk/matchers`)
+
+Extend `expect` in Vitest or Jest with `toReceiveOtp` and `toReceiveMagicLink`:
+
+```ts
+import { expect, test } from 'vitest';
+import { MailGateClient } from 'mailgate-sdk';
+import { mailgateMatchers } from 'mailgate-sdk/matchers';
+
+expect.extend(mailgateMatchers);
+
+const mailgate = new MailGateClient({ baseUrl: process.env.MAILGATE_URL! });
+
+test('delivers login OTP and magic link', async () => {
+  const since = new Date();
+  // trigger email delivery here...
+  await expect(mailgate).toReceiveOtp({ email: 'e2e@example.com', since, code: /^\d{6}$/ });
+  await expect(mailgate).toReceiveMagicLink('e2e@example.com', { since, url: '/auth/verify' });
+});
+```
+
+## 5. Direct Client API (`MailGateClient`)
 
 ```ts
 import { MailGateClient } from 'mailgate-sdk';
