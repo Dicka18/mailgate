@@ -320,3 +320,92 @@ test('extractOtpCode handles Twilio verification code and passcode emails', () =
   );
   assert.equal(fromHtml, '904127');
 });
+
+test('extractOtpCode and extractVerificationLink handle PayPal security code and confirmation link emails', () => {
+  const plainOtp = extractOtpCode(
+    'Your PayPal security code',
+    'Your PayPal security code is 684291. It expires in 10 minutes. Never share this code.'
+  );
+  assert.equal(plainOtp, '684291');
+
+  const tableHtmlOtp = extractOtpCode(
+    'Confirm your login',
+    '',
+    '<table><tr><td><p>Enter this security code:</p></td></tr>' +
+      '<tr><td><table><tr>' +
+      '<td style="padding:8px"><span>5</span></td>' +
+      '<td style="padding:8px"><span>1</span></td>' +
+      '<td style="padding:8px"><span>9</span></td>' +
+      '<td style="padding:8px"><span>4</span></td>' +
+      '<td style="padding:8px"><span>0</span></td>' +
+      '<td style="padding:8px"><span>2</span></td>' +
+      '</tr></table></td></tr></table>'
+  );
+  assert.equal(tableHtmlOtp, '519402');
+
+  const linkHtml =
+    '<p><a href="https://paypal.example.test/unsubscribe?id=anon">Unsubscribe</a></p>' +
+    '<p><a href="https://paypal.example.test/signin/confirm?token=anon_pp_tok_123&amp;flow=otp">Confirm sign in</a></p>';
+  assert.equal(
+    extractVerificationLink('', linkHtml),
+    'https://paypal.example.test/signin/confirm?token=anon_pp_tok_123&flow=otp'
+  );
+});
+
+test('extractOtpCode handles Uber 4-digit and 6-digit verification code emails', () => {
+  const fourDigit = extractOtpCode(
+    'Your Uber verification code',
+    'Your Uber code is 7391. Never share this code with anyone, including Uber support.'
+  );
+  assert.equal(fourDigit, '7391');
+
+  const htmlTable = extractOtpCode(
+    'Uber verification code',
+    '',
+    '<table><tr><td><p>Welcome back!</p><p>Here is your verification code:</p></td></tr>' +
+      '<tr><td style="font-size:28px;letter-spacing:6px">8 2 4 6 1 9</td></tr></table>'
+  );
+  assert.equal(htmlTable, '824619');
+});
+
+test('extractOtpCode and extractVerificationLink handle Airbnb security code and email confirmation', () => {
+  const otp = extractOtpCode(
+    'Confirm your Airbnb account',
+    'Enter this 6-digit security code to continue:\n\n394815\n\nThis code is valid for 15 minutes.'
+  );
+  assert.equal(otp, '394815');
+
+  const confirmHtml =
+    '<p><a href="https://airbnb.example.test/email/unsubscribe?sig=anon">Manage preferences</a></p>' +
+    '<p><a href="https://airbnb.example.test/users/confirm_email?token=anon_abnb_tok_456">Confirm email address</a></p>' +
+    '<p><a href="https://x.com/airbnb_example">Follow</a></p>';
+  assert.equal(
+    extractVerificationLink('', confirmHtml),
+    'https://airbnb.example.test/users/confirm_email?token=anon_abnb_tok_456'
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Dropbox one-time code and verification emails', () => {
+  const plainOtp = extractOtpCode(
+    'Your Dropbox security code',
+    'Enter one-time code 740295 to finish signing in to Dropbox.'
+  );
+  assert.equal(plainOtp, '740295');
+
+  const htmlOtp = extractOtpCode(
+    'Dropbox sign-in code',
+    '',
+    '<table><tr><td>Your sign-in code</td></tr><tr><td><strong>318</strong> <strong>642</strong></td></tr></table>'
+  );
+  assert.equal(htmlOtp, '318642');
+
+  const verifyText = `
+    Verify your Dropbox email
+    Click here to verify: https://dropbox.example.test/verify_email?token=anon_dbx_tok_789
+    Unsubscribe: https://dropbox.example.test/unsubscribe?u=anon
+  `;
+  assert.equal(
+    extractVerificationLink(verifyText),
+    'https://dropbox.example.test/verify_email?token=anon_dbx_tok_789'
+  );
+});
