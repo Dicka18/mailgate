@@ -12,8 +12,9 @@ import {
   ingestRawEmail,
   isValidEmailFormat,
   normalizeEmailAddress,
+  parseAttachmentsJson,
 } from '../lib/email-ingest.ts';
-import { errorJson, getSessionSecret, isSecureRequest, json, readJson } from '../lib/http.ts';
+import { errorJson, getSessionSecret, isSecureRequest, json, parseLimitParam, readJson } from '../lib/http.ts';
 import { buildPreview, extractVerificationLink } from '../lib/otp.ts';
 
 const ADMIN_COOKIE_NAME = 'mg_admin';
@@ -317,7 +318,7 @@ export async function handleAdminApi(
   if (pathname === '/api/admin/messages' && request.method === 'GET') {
     const url = new URL(request.url);
     const emailFilter = normalizeEmailAddress(url.searchParams.get('email') || '');
-    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 50), 1), 100);
+    const limit = parseLimitParam(url.searchParams.get('limit'));
 
     const query = emailFilter
       ? env.DB.prepare(
@@ -350,7 +351,7 @@ export async function handleAdminApi(
   if (msgIdMatch && request.method === 'GET') {
     const msgId = msgIdMatch[1];
     const row = await env.DB.prepare(
-      `SELECT id, recipient_email, sender, sender_name, subject, body_text, body_html, otp_code, is_read, received_at
+      `SELECT id, recipient_email, sender, sender_name, subject, body_text, body_html, otp_code, is_read, received_at, attachments_json
        FROM messages
        WHERE id = ?1
        LIMIT 1`
@@ -376,6 +377,7 @@ export async function handleAdminApi(
         verification_link: extractVerificationLink(row.body_text, row.body_html),
         is_read: row.is_read === 1,
         received_at: row.received_at,
+        attachments: parseAttachmentsJson(row.attachments_json),
       },
     });
   }

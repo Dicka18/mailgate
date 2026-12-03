@@ -142,3 +142,181 @@ test('stripHtmlToText and buildPreview normalize whitespace and decode entities'
   assert.equal(buildPreview('', ''), 'No message preview available.');
   assert.equal(buildPreview('A'.repeat(200), '', 20).length, 20);
 });
+
+test('extractOtpCode and extractVerificationLink handle Stripe verification and login link emails', () => {
+  const otp = extractOtpCode(
+    'Your Stripe verification code',
+    'Enter this verification code to confirm your sign-in to Stripe:\n\n482910\n\nIf you did not request this, ignore this email.'
+  );
+  assert.equal(otp, '482910');
+
+  const linkText = `
+    Stripe Dashboard
+    Use this link to log in to your Stripe account:
+    https://dashboard.stripe.com/confirm_login?token=st_test_anon_987654321
+    Unsubscribe: https://stripe.com/unsubscribe?id=anon
+  `;
+  assert.equal(
+    extractVerificationLink(linkText),
+    'https://dashboard.stripe.com/confirm_login?token=st_test_anon_987654321'
+  );
+});
+
+test('extractOtpCode handles GitHub 6-digit and 8-digit device verification emails', () => {
+  const sixDigit = extractOtpCode(
+    '[GitHub] Please verify your device',
+    'Hey octocat-example!\n\nVerification code: 639104\n\nIf you did not attempt to sign in, change your password.'
+  );
+  assert.equal(sixDigit, '639104');
+
+  const eightDigit = extractOtpCode(
+    '[GitHub] Your single-use code',
+    'Enter your GitHub single-use code 73910482 to complete verification.'
+  );
+  assert.equal(eightDigit, '73910482');
+});
+
+test('extractOtpCode handles Google verification code emails including G-123456 format', () => {
+  assert.equal(
+    extractOtpCode(
+      'Google Verification Code',
+      'Your Google verification code is G-482910. Do not share this code with anyone.'
+    ),
+    '482910'
+  );
+  assert.equal(
+    extractOtpCode(
+      'Google Security Alert',
+      'G-731905 is your Google verification code.'
+    ),
+    '731905'
+  );
+  assert.equal(
+    extractOtpCode(
+      'Verify your Google Account',
+      '',
+      '<div><p>Use the code below:</p><p>G-519204</p></div>'
+    ),
+    '519204'
+  );
+});
+
+test('extractVerificationLink extracts Vercel email sign-in magic links', () => {
+  const bodyText = `
+    Sign in to Vercel
+    Click the link below to verify your email address and sign in:
+    https://vercel.com/confirm?email=dev%40example.test&token=vc_anon_tok_12345
+    Privacy Policy: https://vercel.com/legal/privacy-policy
+  `;
+  assert.equal(
+    extractVerificationLink(bodyText),
+    'https://vercel.com/confirm?email=dev%40example.test&token=vc_anon_tok_12345'
+  );
+
+  const bodyHtml =
+    '<p><img src="https://assets.vercel.com/logo.png" alt="Vercel"/></p>' +
+    '<p><a href="https://vercel.com/api/auth/callback/email?token=vc_anon_cb_67890">Verify Sign In</a></p>';
+  assert.equal(
+    extractVerificationLink('', bodyHtml),
+    'https://vercel.com/api/auth/callback/email?token=vc_anon_cb_67890'
+  );
+});
+
+test('extractOtpCode handles Figma verification code emails (plain text and HTML-only)', () => {
+  const fromText = extractOtpCode(
+    'Your Figma verification code',
+    'Hi there,\n\nUse this verification code to sign in to Figma:\n\n482915\n\nThis code expires in 30 minutes. If you did not request it, you can safely ignore this email.'
+  );
+  assert.equal(fromText, '482915');
+
+  const fromHtml = extractOtpCode(
+    'Verify your Figma account',
+    '',
+    '<table><tr><td><p>Welcome to Figma!</p>' +
+      '<p>Enter the code below to verify your account:</p>' +
+      '<p style="font-size:32px">739204</p>' +
+      '<p>Code expires in 10 minutes.</p></td></tr></table>'
+  );
+  assert.equal(fromHtml, '739204');
+});
+
+test('extractOtpCode and extractVerificationLink handle Shopify login code and magic sign-in emails', () => {
+  const otp = extractOtpCode(
+    'Your Shopify login code',
+    'Hello,\n\nYour login code is 618273. It expires in 10 minutes.\n\nIf you did not try to log in to Shopify, you can ignore this email.'
+  );
+  assert.equal(otp, '618273');
+
+  const linkText = `
+    Sign in to Shopify
+
+    Click the link below to sign in to your account:
+    https://accounts.shopify.com/login/confirm?token=anon_sh_tok_123456&locale=en
+
+    This link expires in 10 minutes.
+    Privacy policy: https://www.shopify.com/legal/privacy
+  `;
+  assert.equal(
+    extractVerificationLink(linkText),
+    'https://accounts.shopify.com/login/confirm?token=anon_sh_tok_123456&locale=en'
+  );
+
+  const linkHtml =
+    '<p><img src="https://cdn.shopify.com/shopifycloud/email/logo.png" alt="Shopify"/></p>' +
+    '<p><a href="https://accounts.shopify.com/login/confirm?token=anon_sh_tok_654321&amp;locale=en">Sign in to Shopify</a></p>' +
+    '<p><a href="https://www.shopify.com/legal/privacy">Privacy policy</a></p>';
+  assert.equal(
+    extractVerificationLink('', linkHtml),
+    'https://accounts.shopify.com/login/confirm?token=anon_sh_tok_654321&locale=en'
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Cloudflare verification code and confirm-email emails', () => {
+  const otp = extractOtpCode(
+    'Cloudflare verification code',
+    'Your verification code is: 275846\n\nThis code expires in 15 minutes. Do not share it with anyone.\n\n\u00a9 2026 Cloudflare, Inc.'
+  );
+  assert.equal(otp, '275846');
+
+  const confirmText = `
+    Confirm your email address
+
+    Thanks for signing up for Cloudflare! Confirm your email to finish creating your account:
+    https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123
+
+    Privacy Policy: https://www.cloudflare.com/privacypolicy/
+  `;
+  assert.equal(
+    extractVerificationLink(confirmText),
+    'https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123'
+  );
+
+  const confirmHtml =
+    '<p>Confirm your email to finish creating your account.</p>' +
+    '<p><a href="https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123&amp;email=user%40example.com">Confirm email</a></p>';
+  assert.equal(
+    extractVerificationLink('', confirmHtml),
+    'https://dash.cloudflare.com/email-verification?token=anon_cf_tok_abc123&email=user%40example.com'
+  );
+});
+
+test('extractOtpCode handles Twilio verification code and passcode emails', () => {
+  const plain = extractOtpCode(
+    'Your Twilio verification code',
+    'Your verification code is: 904127\n\nThis code is valid for 10 minutes.'
+  );
+  assert.equal(plain, '904127');
+
+  const passcode = extractOtpCode(
+    'Twilio account verification',
+    'Use verification passcode 531-902 to continue. This passcode is valid for 10 minutes.'
+  );
+  assert.equal(passcode, '531902');
+
+  const fromHtml = extractOtpCode(
+    'Twilio account verification',
+    '',
+    '<p>Your Twilio verification code is</p><p><strong>904127</strong></p><p>The code expires in 10 minutes.</p>'
+  );
+  assert.equal(fromHtml, '904127');
+});

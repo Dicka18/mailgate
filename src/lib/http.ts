@@ -33,3 +33,12 @@ export function isSecureRequest(request: Request): boolean {
   const url = new URL(request.url);
   return url.protocol === 'https:';
 }
+
+// ?limit= for message lists: a whole number from 1 to 100, 50 when missing or not a number. SQLite (D1) rejects a
+// fractional LIMIT with "datatype mismatch", so a value like 2.5 is truncated rather than passed through.
+export function parseLimitParam(raw: string | null): number {
+  if (!raw || !raw.trim()) return 50;
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n)) return 50;
+  return Math.min(Math.max(Math.trunc(n), 1), 100);
+}

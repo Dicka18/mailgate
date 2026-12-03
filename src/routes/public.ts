@@ -1,7 +1,7 @@
 import type { AllowedInboxRow, Env, MessageRow, MessageSummary } from '../types.ts';
 import { buildCookie, constantTimeEqual, signToken, verifyPassword, verifyToken } from '../lib/crypto.ts';
-import { isValidEmailFormat, normalizeEmailAddress } from '../lib/email-ingest.ts';
-import { errorJson, getSessionSecret, isSecureRequest, json, readJson } from '../lib/http.ts';
+import { isValidEmailFormat, normalizeEmailAddress, parseAttachmentsJson } from '../lib/email-ingest.ts';
+import { errorJson, getSessionSecret, isSecureRequest, json, parseLimitParam, readJson } from '../lib/http.ts';
 import { buildPreview, extractVerificationLink } from '../lib/otp.ts';
 
 const INBOX_TOKEN_TTL_SECONDS = 60 * 60 * 2; // 2 hours
@@ -82,7 +82,7 @@ async function fetchInboxMessages(
   email: string,
   options: { limit?: number; since?: string | null; sender?: string | null } = {}
 ): Promise<MessageSummary[]> {
-  const safeLimit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  const safeLimit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 100);
   const conditions = ['recipient_email = ?1'];
   const bindings: unknown[] = [email];
 
@@ -118,7 +118,7 @@ export async function handlePublicApi(
     return json({
       ok: true,
       service: 'mailgate',
-      version: '1.0.0',
+      version: '1.1.0',
       timestamp: new Date().toISOString(),
     });
   }
@@ -277,12 +277,12 @@ export async function handlePublicApi(
     const auth = await authorizeInboxAccess(request, env, email);
     if (!auth.ok) return auth.response;
 
-    const limit = Number(url.searchParams.get('limit') || 50);
+    const limit = parseLimitParam(url.searchParams.get('limit'));
     const since = parseSinceParam(url.searchParams.get('since'));
     const sender = (url.searchParams.get('sender') || '').trim() || null;
 
     const messages = await fetchInboxMessages(env, auth.inbox.email_address.toLowerCase(), {
-      limit: Number.isFinite(limit) ? limit : 50,
+      limit,
       since,
       sender,
     });
@@ -363,7 +363,7 @@ export async function handlePublicApi(
   if (singleMatch && request.method === 'GET') {
     const messageId = singleMatch[1];
     const row = await env.DB.prepare(
-      `SELECT id, recipient_email, sender, sender_name, subject, body_text, body_html, otp_code, is_read, received_at
+      `SELECT id, recipient_email, sender, sender_name, subject, body_text, body_html, otp_code, is_read, received_at, attachments_json
        FROM messages
        WHERE id = ?1
        LIMIT 1`
@@ -396,6 +396,7 @@ export async function handlePublicApi(
         verification_link: extractVerificationLink(row.body_text, row.body_html),
         is_read: true,
         received_at: row.received_at,
+        attachments: parseAttachmentsJson(row.attachments_json),
       },
     });
   }

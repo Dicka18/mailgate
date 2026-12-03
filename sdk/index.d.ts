@@ -1,3 +1,13 @@
+export interface VerifyMailGateWebhookOptions {
+  rawBody: string;
+  signature: string;
+  timestamp: string;
+  secret: string;
+  maxDriftSeconds?: number;
+}
+
+export function verifyMailGateWebhook(options: VerifyMailGateWebhookOptions): Promise<boolean>;
+
 export interface MailGateClientOptions {
   baseUrl: string;
   adminToken?: string;
@@ -16,6 +26,13 @@ export interface MessageSummary {
   received_at: string;
 }
 
+export interface AttachmentSummary {
+  filename: string | null;
+  mimeType: string;
+  /** Decoded attachment size in bytes. */
+  size: number;
+}
+
 export interface FullMessage {
   id: string;
   recipient_email: string;
@@ -28,6 +45,8 @@ export interface FullMessage {
   verification_link: string | null;
   is_read: boolean;
   received_at: string;
+  /** Attachment metadata only; binaries are never stored. Empty for messages without attachments. */
+  attachments: AttachmentSummary[];
 }
 
 export interface LatestOtpResponse {
@@ -62,6 +81,8 @@ export interface WaitForEmailOptions extends WaitForOtpOptions {
   subjectIncludes?: string;
 }
 
+export type WaitForMessagesOptions = Omit<WaitForOtpOptions, 'email'>;
+
 export class MailGateError extends Error {
   readonly status: number;
   readonly code: string;
@@ -83,14 +104,17 @@ export class MailGateClient {
   checkInbox(email: string): Promise<{ ok: true; allowed: boolean; requiresPassword: boolean }>;
   openInbox(
     email: string,
-    password?: string
+    password?: string,
+    options?: { signal?: AbortSignal }
   ): Promise<{
     ok: true;
     inbox: { email: string; label: string; requiresPassword: boolean };
     inboxToken: string | null;
     messages: MessageSummary[];
   }>;
-  listMessages(options: InboxQueryOptions & { limit?: number }): Promise<MessageSummary[]>;
+  listMessages(options: InboxQueryOptions & { limit?: number; signal?: AbortSignal }): Promise<MessageSummary[]>;
+  /** Wait for 1–100 matching messages and return the newest `count` summaries. */
+  waitForMessages(email: string, count: number, options?: WaitForMessagesOptions): Promise<MessageSummary[]>;
   getMessage(messageId: string, options: { email: string; password?: string }): Promise<FullMessage>;
   getLatestOtp(options: InboxQueryOptions): Promise<LatestOtpResponse>;
   waitForOtp(options: WaitForOtpOptions): Promise<LatestOtpResponse & { found: true; otpCode: string }>;

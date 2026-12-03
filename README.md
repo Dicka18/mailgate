@@ -2,59 +2,61 @@
 
 [![CI](https://github.com/Dicka18/mailgate/actions/workflows/ci.yml/badge.svg)](https://github.com/Dicka18/mailgate/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Dicka18/mailgate/actions/workflows/codeql.yml/badge.svg)](https://github.com/Dicka18/mailgate/actions/workflows/codeql.yml)
+[![Dicka18/mailgate MCP server](https://glama.ai/mcp/servers/Dicka18/mailgate/badges/score.svg)](https://glama.ai/mcp/servers/Dicka18/mailgate)
+[![npm mailgate-sdk](https://img.shields.io/badge/npm-mailgate--sdk%20v1.1.1-0f766e.svg)](https://www.npmjs.com/package/mailgate-sdk)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-live-0f766e.svg)](https://registry.modelcontextprotocol.io/v0.1/servers?search=Dicka18/mailgate)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f766e.svg)](./LICENSE)
-[![Release](https://img.shields.io/github/v/release/Dicka18/mailgate?color=0f766e)](https://github.com/Dicka18/mailgate/releases)
 
-**Self-hosted, receive-only email & OTP inbox on Cloudflare Workers + D1 + Email Routing.**
+Self-hosted, receive-only email and OTP inbox running on Cloudflare Email Routing, Workers, and D1.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Dicka18/mailgate)
 
-Stop paying \$29–\$99/mo for hosted QA email sandboxes or spinning up disposable SMTP servers. MailGate turns any custom domain on Cloudflare into an instant, allowlist-controlled inbox viewer with automatic OTP/magic-link extraction, sandboxed HTML rendering, and a zero-dependency E2E testing SDK (`waitForOtp()` / `waitForEmail()`).
+Turn any domain on Cloudflare into a private inbox for verification codes, magic sign-in links, and Playwright/Cypress E2E tests without running an SMTP server or paying for hosted QA sandboxes.
 
 ![MailGate Web Inbox Preview](./docs/preview.png)
 
 ---
 
-## Why MailGate?
+## Comparison
 
-| Capability | MailGate (Self-Hosted) | Hosted QA Sandboxes (Mailosaur / Mailtrap) | Public Temp Mail (Mailinator) |
+| Feature | MailGate (Self-Hosted) | Hosted QA Sandboxes (Mailosaur / Mailtrap) | Public Temp Mail (Mailinator) |
 | --- | --- | --- | --- |
-| **Hosting Cost** | **\$0/mo** (Cloudflare Free Tier) | \$15 – \$99+/mo | Free (public) / Paid (private) |
+| **Hosting Cost** | **\$0/mo** (Cloudflare Free Tier) | \$15 to \$99+/mo | Free (public) / Paid (private) |
 | **Custom Domain (`*@yourdomain.com`)** | Built-in via Cloudflare Email Routing | Paid tiers | Paid tiers |
-| **Private / Password-Protected Inboxes** | Strict allowlist + per-inbox PBKDF2 passwords | Yes | Public by default |
-| **OTP & Magic-Link API (`waitForOtp`)** | Built-in `/api/inbox/latest-otp` + `@mailgate/sdk` | Yes | Paid tiers |
-| **Zero Server Maintenance** | Edge Worker + D1 SQLite + Cron cleanup | Managed | Managed |
-| **Data Ownership** | 100% inside your Cloudflare account | Third-party cloud | Public / Third-party |
+| **Private / Locked Inboxes** | Strict allowlist + PBKDF2 passwords | Yes | Public by default |
+| **OTP & Magic-Link API (`waitForOtp`)** | `/api/inbox/latest-otp` + `mailgate-sdk` | Yes | Paid tiers |
+| **Infrastructure** | Cloudflare Worker + D1 SQLite + Cron | Managed | Managed |
+| **Data Ownership** | Inside your Cloudflare account | Third-party cloud | Public / Third-party |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  Sender["Auth Provider / App<br/>(OTP, Magic Link, Receipt)"] -->|SMTP| CF["Cloudflare Email Routing<br/>(*@example.com)"]
-  CF -->|email() handler| Worker["MailGate Worker<br/>(postal-mime + sanitizer + OTP extractor)"]
-  Worker -->|Strict allowlist check| D1[("Cloudflare D1<br/>SQLite")]
-  Cron["Daily Cron Trigger<br/>(03:00 UTC)"] -->|Purge expired mail| D1
-  Browser["Web Inbox & Admin UI<br/>(Sandboxed iframe + Light/Dark)"] <-->|HTTPS JSON API| Worker
-  E2E["Playwright / Cypress / CI<br/>(@mailgate/sdk)"] <-->|GET /api/inbox/latest-otp| Worker
+  Sender["Auth Provider or App"] -->|SMTP| CF["Cloudflare Email Routing"]
+  CF -->|email handler| Worker["MailGate Worker"]
+  Worker -->|Allowlist and OTP ingest| D1[("Cloudflare D1 SQLite")]
+  Cron["Daily Cron Trigger"] -->|Purge expired mail| D1
+  Browser["Web Inbox and Admin UI"] -->|HTTPS JSON API| Worker
+  E2E["Playwright, CLI, and MCP"] -->|Poll OTP and links| Worker
 ```
 
 ---
 
-## Key Features
+## What It Includes
 
-- **Receive-Only by Design**: Zero outbound SMTP relay, zero spam-abuse surface, zero VPS to patch.
-- **Strict Allowlist + Optional Passwords**: Reject unknown recipients at the SMTP edge (`STRICT_ALLOWLIST = "true"`). Lock sensitive inboxes with PBKDF2-SHA256 (100,000 iterations) passwords and signed HMAC-SHA256 tokens.
-- **Smart OTP & Magic-Link Extraction**: Automatically extracts 4–8 digit and hyphenated (`417-932`) verification codes plus sign-in links while ignoring calendar-year false positives (`1990–2035`) in invoices and footers.
-- **E2E Automation Ready**: Dedicated `GET /api/inbox/latest-otp` endpoint (`since` + `sender` filters) paired with the zero-dependency [`@mailgate/sdk`](./sdk/README.md) (`waitForOtp()`, `waitForEmail()`).
-- **Defense-in-Depth Email Rendering**: Server-side HTML sanitization on ingest **plus** sandboxed `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` rendering and strict CSP (`script-src 'self'`).
-- **Built-in RFC822 Simulator & Admin Panel**: Test the real `PostalMime → Sanitizer → OTP → D1` pipeline locally without waiting for external SMTP delivery, export CSVs, and purge inboxes in one click.
-- **Optional Webhook Bridge**: Prefer Postgres, MySQL, or your own backend? Deploy [`cloudflare-bridge/`](./cloudflare-bridge/README.md) to forward HMAC-SHA256 signed JSON webhooks instead of using D1.
+- **Receive-only inbox**: No outbound SMTP relay and no VPS to maintain.
+- **Strict allowlist and optional passwords**: Rejects unlisted addresses at the SMTP edge (`STRICT_ALLOWLIST = "true"`). Lock specific inboxes with PBKDF2-SHA256 (100,000 iterations) passwords and signed HMAC-SHA256 tokens.
+- **OTP and magic-link extraction**: Extracts 4-8 digit and hyphenated (`417-932`) verification codes plus sign-in links while ignoring calendar years (`1990` to `2035`) in invoices and footers.
+- **E2E testing API and SDK**: Query `GET /api/inbox/latest-otp` (`since` and `sender` filters) directly or use [`mailgate-sdk`](https://www.npmjs.com/package/mailgate-sdk) (`waitForOtp()`, `waitForEmail()`).
+- **Safe HTML rendering**: Sanitizes incoming email HTML on ingest and renders message bodies inside `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` under a strict CSP (`script-src 'self'`).
+- **Built-in RFC822 simulator and admin panel**: Test the `PostalMime -> Sanitizer -> OTP -> D1` pipeline locally without waiting for SMTP delivery, export CSVs, and clear inboxes in one click.
+- **Optional webhook bridge**: If you want to store emails in Postgres, MySQL, or your own backend instead of D1, deploy [`cloudflare-bridge/`](./cloudflare-bridge/README.md) to forward HMAC-SHA256 signed JSON webhooks.
 
 ---
 
-## 5-Minute Quickstart
+## Quickstart
 
-### 1. Local Development
+### 1. Run Locally
 
 ```bash
 git clone https://github.com/Dicka18/mailgate.git
@@ -63,7 +65,7 @@ npm install
 cp .dev.vars.example .dev.vars
 ```
 
-Run local D1 migrations, load demo OTP messages, and start Wrangler:
+Apply local D1 migrations, seed sample messages, and start Wrangler:
 
 ```bash
 npm run db:migrate:local
@@ -72,13 +74,13 @@ npm run dev
 ```
 
 Open `http://localhost:8787`:
-- Enter `otp@example.com` (open inbox — no password needed) to inspect the demo messages.
-- Sign in using the `ADMIN_EMAIL` and `ADMIN_TOKEN` from `.dev.vars` to access the Admin Panel (`Allowed Inboxes`, `Email Simulator`, and `Recent Messages`).
+- Enter `otp@example.com` (open inbox, no password needed) to view the sample messages.
+- Sign in with `ADMIN_EMAIL` and `ADMIN_TOKEN` from `.dev.vars` to open the Admin Panel (allowlist management, RFC822 simulator, and stored messages).
 
-### 2. Production Deployment on Cloudflare
+### 2. Deploy to Cloudflare
 
 ```bash
-# 1. Create the D1 database and copy the returned database_id into wrangler.toml
+# 1. Create the D1 database and paste the returned database_id into wrangler.toml
 npx wrangler d1 create mailgate-db
 
 # 2. Apply schema to production D1
@@ -89,41 +91,78 @@ npx wrangler secret put ADMIN_EMAIL
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put SESSION_SECRET
 
-# 4. Deploy Worker + static Web UI
+# 4. Deploy Worker + static UI
 npm run deploy
 ```
 
-Finally, enable **Cloudflare Email Routing** on your domain:
-1. Open Cloudflare Dashboard → **Email** → **Email Routing**.
-2. Go to **Routing rules** → **Catch-all address** → Edit.
-3. Set Action to **Send to a Worker** and select **`mailgate`**.
+Then enable **Cloudflare Email Routing** on your domain:
+1. Open Cloudflare Dashboard -> **Email** -> **Email Routing**.
+2. Go to **Routing rules** -> **Catch-all address** -> Edit.
+3. Set Action to **Send to a Worker** and choose **`mailgate`**.
 
 ---
 
-## Playwright / CI E2E Testing (`@mailgate/sdk`)
+## MCP Server for Claude Code & AI Agents
 
-Use the zero-dependency SDK in [`./sdk`](./sdk/README.md) to eliminate flaky sleeps and third-party sandbox fees in your auth tests:
+If you use Claude Code, Cursor, or another MCP-compatible coding agent to test web apps in a browser, the agent usually gets stuck at email OTP or magic-link screens. `mailgate-sdk` bundles a zero-dependency stdio MCP server (`mailgate-mcp`) that exposes `mailgate_wait_for_otp`, `mailgate_wait_for_email`, `mailgate_list_messages`, `mailgate_search_messages`, `mailgate_create_inbox`, `mailgate_clear_messages`, and `mailgate_simulate_email`.
+
+`mailgate_search_messages` searches the newest 100 inbox messages using optional
+case-insensitive `from` and `subject` substring filters and a `hasOtp` boolean.
+Filters combine with AND; `hasOtp: false` selects messages without an OTP.
+Pass `email`, an optional inbox `password`, and `limit` (1–100, default 20) to
+receive `{count, messages}`. The result limit applies after filtering, and
+messages remain in newest-first order.
+
+Add it to Claude Code in one command:
+
+```bash
+claude mcp add mailgate \
+  -e MAILGATE_URL=https://mailgate.example.com \
+  -e MAILGATE_ADMIN_TOKEN=optional-admin-token \
+  -- npx -y mailgate-sdk mcp
+```
+
+Or drop it into `.cursor/mcp.json` / Claude Desktop config:
+
+```json
+{
+  "mcpServers": {
+    "mailgate": {
+      "command": "npx",
+      "args": ["-y", "mailgate-sdk", "mcp"],
+      "env": {
+        "MAILGATE_URL": "https://mailgate.example.com"
+      }
+    }
+  }
+}
+```
+
+---
+
+## Playwright / CI Usage (`mailgate-sdk`)
+
+Install the zero-dependency SDK from npm (`npm install -D mailgate-sdk`) or see [`./sdk/README.md`](./sdk/README.md).
+
+### Playwright Fixture (`mailgate-sdk/playwright`)
+
+`createMailGateTest` automatically sets `since` to each test's start time so stale OTPs from earlier runs are ignored:
 
 ```ts
-import { test, expect } from '@playwright/test';
-import { MailGateClient } from './sdk/index.mjs'; // or '@mailgate/sdk'
+import { test as base, expect } from '@playwright/test';
+import { createMailGateTest } from 'mailgate-sdk/playwright';
 
-const mailgate = new MailGateClient({
+const test = createMailGateTest(base, {
   baseUrl: process.env.MAILGATE_URL!,
-  adminToken: process.env.MAILGATE_ADMIN_TOKEN,
+  defaultEmail: 'e2e-auth@example.com',
 });
 
-test('user can sign in via email OTP', async ({ page }) => {
-  const email = 'e2e-auth@example.com';
-  const startedAt = new Date();
-
+test('user can sign in via email OTP', async ({ page, mailgate }) => {
   await page.goto('/login');
-  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Email').fill('e2e-auth@example.com');
   await page.getByRole('button', { name: 'Send verification code' }).click();
 
   const { otpCode } = await mailgate.waitForOtp({
-    email,
-    since: startedAt,
     sender: 'no-reply@yourapp.com',
     timeoutMs: 30_000,
   });
@@ -134,23 +173,29 @@ test('user can sign in via email OTP', async ({ page }) => {
 });
 ```
 
+### Shell / CI CLI
+
+```bash
+OTP=$(MAILGATE_URL=https://mailgate.example.com npx -y mailgate-sdk otp e2e-auth@example.com)
+```
+
 ---
 
-## REST API Overview
+## REST API
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/api/health` | Service health check for CI `wait-on` and uptime monitors |
-| `GET` | `/api/config` | Public domain and strict-allowlist mode metadata |
-| `POST` | `/api/inbox/check` | Check whether an email address is allowlisted and password-locked |
-| `POST` | `/api/inbox/open` | Authenticate an inbox (or admin account) and issue a signed `X-Inbox-Token` |
+| `GET` | `/api/health` | Health check for CI `wait-on` and uptime checks |
+| `GET` | `/api/config` | Public domain and strict-allowlist mode |
+| `POST` | `/api/inbox/check` | Check if an address is allowlisted and password-locked |
+| `POST` | `/api/inbox/open` | Authenticate an inbox (or admin account) and return `X-Inbox-Token` |
 | `GET` | `/api/inbox/messages` | List messages (`?email=&since=&sender=&limit=`) |
-| `GET` | `/api/inbox/latest-otp` | Return the newest extracted `otpCode` + `verificationLink` (`?email=&since=&sender=`) |
-| `GET` | `/api/inbox/messages/:id` | Read full sanitized HTML/text body and mark message as read |
+| `GET` | `/api/inbox/latest-otp` | Return the latest `otpCode` and `verificationLink` (`?email=&since=&sender=`) |
+| `GET` | `/api/inbox/messages/:id` | Read full sanitized HTML/text body plus attachment metadata (`attachments: [{ filename, mimeType, size }]`) and mark as read |
 | `GET/POST` | `/api/admin/inboxes` | List or create allowlisted inboxes (`X-Admin-Token` or admin cookie) |
 | `PATCH/DELETE` | `/api/admin/inboxes/:id` | Update label/status/password or delete inbox (`?delete_messages=true`) |
-| `GET/DELETE` | `/api/admin/messages` | Inspect latest stored messages or purge by `?email=` |
-| `POST` | `/api/admin/simulate` | Inject a simulated RFC822 email through the full ingest & OTP pipeline |
+| `GET/DELETE` | `/api/admin/messages` | Inspect latest stored messages or clear by `?email=` |
+| `POST` | `/api/admin/simulate` | Send a simulated RFC822 email through the ingest and OTP pipeline |
 
 ---
 
@@ -158,26 +203,26 @@ test('user can sign in via email OTP', async ({ page }) => {
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MAIL_DOMAIN` | `example.com` | Primary domain displayed in UI placeholders and Admin Panel |
+| `MAIL_DOMAIN` | `example.com` | Primary domain shown in UI placeholders and Admin Panel |
 | `STRICT_ALLOWLIST` | `"true"` | When `"true"`, rejects non-allowlisted recipients at SMTP ingest |
 | `RETENTION_DAYS` | `"14"` | Daily Cron Trigger purges messages older than N days (`0` disables cleanup) |
 | `ALLOW_SIMULATE` | `"true"` | Enables `POST /api/admin/simulate` (set `"false"` in locked-down production) |
 
 Secrets (via `wrangler secret put` or local `.dev.vars`):
-- `ADMIN_EMAIL` — Admin login email for stealth login via the main form
-- `ADMIN_TOKEN` — Admin password & `X-Admin-Token` header credential
-- `SESSION_SECRET` — Random 32+ byte secret used to sign HMAC-SHA256 session cookies and inbox tokens
+- `ADMIN_EMAIL`: Admin login email for stealth sign-in via the main form
+- `ADMIN_TOKEN`: Admin password and `X-Admin-Token` header credential
+- `SESSION_SECRET`: Random 32+ byte secret for HMAC-SHA256 session cookies and inbox tokens
 
 ---
 
-## Security & Testing
+## Development & Tests
 
 ```bash
-npm run typecheck   # Strict TypeScript verification
-npm test            # Unit tests (OTP, HTML sanitizer, PBKDF2/HMAC crypto, ingest, & SDK)
+npm run typecheck   # Strict TypeScript check
+npm test            # Unit tests (OTP, HTML sanitizer, PBKDF2/HMAC crypto, ingest, SDK)
 ```
 
-See [SECURITY.md](./SECURITY.md) for the security architecture and responsible disclosure process, and [CONTRIBUTING.md](./CONTRIBUTING.md) to get involved.
+See [SECURITY.md](./SECURITY.md) for security notes and [CONTRIBUTING.md](./CONTRIBUTING.md) if you want to contribute.
 
 ## License
 
