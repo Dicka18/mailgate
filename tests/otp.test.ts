@@ -320,3 +320,78 @@ test('extractOtpCode handles Twilio verification code and passcode emails', () =
   );
   assert.equal(fromHtml, '904127');
 });
+
+test('extractOtpCode handles OpenAI 6-digit login and account verification emails (plain text and HTML)', () => {
+  const plain = extractOtpCode(
+    'Your OpenAI verification code is 582914',
+    'Enter this temporary verification code to continue:\n\n582914\n\nThis code is valid for 10 minutes.'
+  );
+  assert.equal(plain, '582914');
+
+  const htmlOnly = extractOtpCode(
+    'OpenAI - Verify your email',
+    '',
+    '<div><p>To continue setting up your OpenAI account, please enter the code below:</p>' +
+      '<div style="font-size:24px;font-weight:bold">739105</div>' +
+      '<p>This verification code expires in 20 minutes.</p></div>'
+  );
+  assert.equal(htmlOnly, '739105');
+});
+
+test('extractVerificationLink handles Hugging Face email verification and sign-in confirmation links', () => {
+  const plain = `
+    Hugging Face
+    Click the link below to verify your email address:
+    https://huggingface.example.test/email/confirm?token=anon_hf_tok_123456&user=dev_example
+    Privacy: https://huggingface.example.test/privacy
+  `;
+  assert.equal(
+    extractVerificationLink(plain),
+    'https://huggingface.example.test/email/confirm?token=anon_hf_tok_123456&user=dev_example'
+  );
+
+  const html =
+    '<p>Confirm your sign-in to Hugging Face:</p>' +
+    '<p><a href="https://huggingface.example.test/auth/verify?code=anon_hf_code_987&amp;next=%2Fmodels">Confirm sign in</a></p>' +
+    '<p><a href="https://huggingface.example.test/unsubscribe?id=anon">Unsubscribe</a></p>';
+  assert.equal(
+    extractVerificationLink('', html),
+    'https://huggingface.example.test/auth/verify?code=anon_hf_code_987&next=%2Fmodels'
+  );
+});
+
+test('extractOtpCode handles DigitalOcean 6-digit login security code emails', () => {
+  const plain = extractOtpCode(
+    'DigitalOcean Security Code',
+    'Hello,\n\nUse security code 418926 to finish signing in to your DigitalOcean account.\n\nIf this was not you, reset your password immediately.'
+  );
+  assert.equal(plain, '418926');
+
+  const htmlOnly = extractOtpCode(
+    'Verify your DigitalOcean login',
+    '',
+    '<p>Your DigitalOcean security code is:</p><p><strong>692041</strong></p><p>Valid for 15 minutes.</p>'
+  );
+  assert.equal(htmlOnly, '692041');
+});
+
+test('extractVerificationLink handles Render sign-in magic link and email confirmation templates', () => {
+  const plain = `
+    Sign in to Render
+    Use this magic link to log in to your Render dashboard:
+    https://dashboard.render.example.test/auth/magic?token=anon_rnd_tok_abc123
+    Unsubscribe: https://render.example.test/unsubscribe?id=anon
+  `;
+  assert.equal(
+    extractVerificationLink(plain),
+    'https://dashboard.render.example.test/auth/magic?token=anon_rnd_tok_abc123'
+  );
+
+  const html =
+    '<p>Welcome to Render! Confirm your email address below:</p>' +
+    '<p><a href="https://dashboard.render.example.test/confirm-email?token=anon_rnd_confirm_456&amp;source=signup">Confirm Email</a></p>';
+  assert.equal(
+    extractVerificationLink('', html),
+    'https://dashboard.render.example.test/confirm-email?token=anon_rnd_confirm_456&source=signup'
+  );
+});
