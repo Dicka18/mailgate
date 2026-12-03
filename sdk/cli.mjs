@@ -7,6 +7,7 @@
  *   otp <email>                        Wait for the newest OTP code and print it to stdout
  *   link <email>                       Wait for a matching email and print its verification link
  *   messages <email>                   Print recent messages as JSON
+ *   watch <email>                      Stream incoming OTPs and verification links in terminal
  *   simulate <email>                   Inject a simulated OTP email (requires MAILGATE_ADMIN_TOKEN)
  *   clear <email>                      Delete all messages for an inbox (requires MAILGATE_ADMIN_TOKEN)
  */
@@ -22,6 +23,7 @@ Usage:
   mailgate otp <email> [--since <iso>] [--sender <str>] [--password <pw>] [--timeout <ms>] [--json]
   mailgate link <email> [--since <iso>] [--sender <str>] [--subject <str>] [--password <pw>] [--timeout <ms>] [--json]
   mailgate messages <email> [--limit <n>] [--password <pw>] [--json]
+  mailgate watch <email> [--interval <ms>] [--sender <str>] [--password <pw>] [--since <iso>] [--json]
   mailgate simulate <email> [--from <addr>] [--subject <str>] [--body <str>] [--json]
   mailgate clear <email> [--json]
 
@@ -79,6 +81,94 @@ function writeError(error, prefix = '') {
     process.stderr.write(`${prefix}${message}\n`);
   }
   process.exitCode = 1;
+}
+
+function sleepWithSignal(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runWatch(client, email) {
+  const intervalMs = flags.interval !== undefined ? Number(flags.interval) : 3_000;
+  if (!Number.isFinite(intervalMs) || intervalMs < 1) {
+    writeError('invalid --interval value; expected a positive number of milliseconds.', 'Error: ');
+    return;
+  }
+
+  const password = typeof flags.password === 'string' ? flags.password : undefined;
+  const sender = typeof flags.sender === 'string' ? flags.sender : undefined;
+  const since = typeof flags.since === 'string' ? flags.since : undefined;
+
+  const seenIds = new Set();
+  const abortController = new AbortController();
+  const stop = () => abortController.abort();
+
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+
+  if (!flags.json) {
+    process.stdout.write(`Watching ${email} every ${intervalMs}ms (Ctrl+C to stop)...\n`);
+  }
+
+  try {
+    while (!abortController.signal.aborted) {
+      const summaries = await client.listMessages({
+        email,
+        password,
+        since,
+        sender,
+        limit: 20,
+        signal: abortController.signal,
+      });
+
+      const unseen = summaries.filter((msg) => msg?.id && !seenIds.has(msg.id)).reverse();
+      for (const summary of unseen) {
+        if (abortController.signal.aborted) break;
+        seenIds.add(summary.id);
+        const full = await client.getMessage(summary.id, { email, password });
+        if (flags.json) {
+          process.stdout.write(
+            `${JSON.stringify({
+              id: full.id,
+              sender: full.sender,
+              subject: full.subject,
+              otp_code: full.otp_code ?? null,
+              verification_link: full.verification_link ?? null,
+              received_at: full.received_at,
+            })}\n`
+          );
+        } else {
+          const lines = [`[${full.received_at}] ${full.sender} — ${full.subject}`];
+          if (full.otp_code) lines.push(`  OTP:  ${full.otp_code}`);
+          if (full.verification_link) lines.push(`  Link: ${full.verification_link}`);
+          process.stdout.write(`${lines.join('\n')}\n`);
+        }
+      }
+
+      if (abortController.signal.aborted) break;
+      await sleepWithSignal(intervalMs, abortController.signal);
+    }
+  } catch (err) {
+    if (!(abortController.signal.aborted && err?.name === 'AbortError')) {
+      throw err;
+    }
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
 }
 
 async function main() {
@@ -154,6 +244,11 @@ async function main() {
       limit: flags.limit ? Number(flags.limit) : 20,
     });
     writeResult(list);
+    return;
+  }
+
+  if (cmd === 'watch') {
+    await runWatch(client, email);
     return;
   }
 

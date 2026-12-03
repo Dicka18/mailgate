@@ -198,6 +198,12 @@ LINK=$(npx mailgate-sdk link e2e@example.com --subject "Sign in")
 # List messages as JSON
 npx mailgate-sdk messages e2e@example.com
 
+# Stream incoming OTPs and verification links in real time
+npx mailgate-sdk watch e2e@example.com --interval 2000 --sender no-reply@example.com
+
+# Watch with newline-delimited JSON output (NDJSON)
+npx mailgate-sdk watch e2e@example.com --json
+
 # Use compact JSON for shell pipelines
 npx mailgate-sdk otp e2e@example.com --json | jq -r '.otpCode'
 npx mailgate-sdk link e2e@example.com --json | jq -r '.verification_link'

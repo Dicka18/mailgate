@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
@@ -199,4 +199,151 @@ test('CLI preserves default validation error text', async () => {
     assert.equal(error.stderr, 'Error: set MAILGATE_URL or pass --url https://mailgate.example.com\n');
     return true;
   });
+});
+
+test('CLI watch streams NDJSON, deduplicates message IDs, passes filters, and stops cleanly', async () => {
+  let listCalls = 0;
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    requests.push({
+      path: url.pathname,
+      sender: url.searchParams.get('sender'),
+      token: req.headers['x-inbox-token'],
+    });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+
+    if (url.pathname === '/api/inbox/open') {
+      return res.end(JSON.stringify({ ok: true, inboxToken: 'watch-inbox-tok' }));
+    }
+    if (url.pathname === '/api/inbox/messages') {
+      listCalls += 1;
+      const messages =
+        listCalls >= 3
+          ? [
+              { id: 'w2', sender: 'auth@example.com', subject: 'Second OTP', otp_code: '654321', received_at: '2026-01-01T00:00:02.000Z' },
+              { id: 'w1', sender: 'auth@example.com', subject: 'First OTP', otp_code: '123456', received_at: '2026-01-01T00:00:01.000Z' },
+            ]
+          : [
+              { id: 'w1', sender: 'auth@example.com', subject: 'First OTP', otp_code: '123456', received_at: '2026-01-01T00:00:01.000Z' },
+            ];
+      return res.end(JSON.stringify({ ok: true, email: 'qa@example.com', messages }));
+    }
+    if (url.pathname === '/api/inbox/messages/w1') {
+      return res.end(
+        JSON.stringify({
+          ok: true,
+          message: {
+            id: 'w1',
+            sender: 'auth@example.com',
+            subject: 'First OTP',
+            otp_code: '123456',
+            verification_link: 'https://app.example.com/verify?t=w1',
+            received_at: '2026-01-01T00:00:01.000Z',
+          },
+        })
+      );
+    }
+    if (url.pathname === '/api/inbox/messages/w2') {
+      return res.end(
+        JSON.stringify({
+          ok: true,
+          message: {
+            id: 'w2',
+            sender: 'auth@example.com',
+            subject: 'Second OTP',
+            otp_code: '654321',
+            verification_link: null,
+            received_at: '2026-01-01T00:00:02.000Z',
+          },
+        })
+      );
+    }
+    return res.end(JSON.stringify({ ok: true }));
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const child = spawn(
+    process.execPath,
+    [
+      CLI_PATH,
+      'watch',
+      'qa@example.com',
+      '--url',
+      baseUrl,
+      '--interval',
+      '30',
+      '--sender',
+      'auth@example.com',
+      '--password',
+      'placeholder-pass',
+      '--json',
+    ],
+    { env: { ...process.env, MAILGATE_URL: '' }, stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  try {
+    const lines = [];
+    let buffer = '';
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for watch NDJSON output')), 5000);
+      child.stdout.on('data', (chunk) => {
+        buffer += chunk.toString();
+        const parts = buffer.split('\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          if (part.trim()) lines.push(JSON.parse(part));
+        }
+        if (lines.length >= 2) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.stderr.on('data', (err) => {
+        clearTimeout(timer);
+        reject(new Error(`Unexpected stderr: ${err.toString()}`));
+      });
+    });
+
+    assert.equal(lines.length, 2);
+    assert.deepEqual(
+      lines.map((entry) => entry.id),
+      ['w1', 'w2']
+    );
+    assert.equal(lines[0].otp_code, '123456');
+    assert.equal(lines[0].verification_link, 'https://app.example.com/verify?t=w1');
+    assert.equal(lines[1].otp_code, '654321');
+    assert.ok(listCalls >= 3);
+
+    const listReq = requests.find((r) => r.path === '/api/inbox/messages');
+    assert.equal(listReq.sender, 'auth@example.com');
+    assert.equal(listReq.token, 'watch-inbox-tok');
+
+    if (process.platform !== 'win32') {
+      const exitCode = await new Promise((resolve) => {
+        child.once('exit', (code) => resolve(code));
+        child.kill('SIGINT');
+      });
+      assert.equal(exitCode, 0);
+    }
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await new Promise((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('CLI watch rejects invalid --interval value', async () => {
+  await assert.rejects(
+    runCli(['watch', 'qa@example.com', '--url', 'http://127.0.0.1', '--interval', '0', '--json']),
+    (error) => {
+      assert.equal(error.code, 1);
+      const data = parseCompactJson(error.stderr);
+      assert.equal(data.error.code, 'CLI_ERROR');
+      assert.match(data.error.message, /invalid --interval/);
+      return true;
+    }
+  );
 });
