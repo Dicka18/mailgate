@@ -218,7 +218,7 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
 
   // 1. Explicit OTP / verification keyword patterns (English & Indonesian, linear-time regex)
   const keywordPatterns: RegExp[] = [
-    /(?:verification\s+code|security\s+code|one-time\s+(?:code|passcode|password|token|pin)|single[-\s]use\s+code|login\s+(?:code|token)|confirmation\s+code|passcode|otp(?:\s+code)?|pin\s+code|kode\s+(?:verifikasi|otp|keamanan|masuk|login|konfirmasi))(?:[\s:=\-\u2013\u2014]{1,4}(?:is|are|adalah|yaitu|anda|your|berikut|ini)){0,3}[\s:=\-\u2013\u2014]{0,6}(?:G-)?(\d{3}[-\s]\d{3}|\d{4,8})\b/i,
+    /(?:verification\s+code|security\s+code|one-time\s+(?:code|passcode|password|token|pin)|single[-\s]use\s+code|login\s+(?:code|token)|sign[-\s]?in\s+code|authentication\s+code|confirmation\s+code|your\s+code|passcode|otp(?:\s+code)?|pin\s+code|kode\s+(?:verifikasi|otp|keamanan|masuk|login|konfirmasi))(?:[\s:=\-\u2013\u2014]{1,4}(?:is|are|adalah|yaitu|anda|your|berikut|ini)){0,3}[\s:=\-\u2013\u2014]{0,6}(?:G-)?(\d{3}[-\s]\d{3}|\d{4,8})\b/i,
     /\b(\d{3}[-\s]\d{3}|\d{4,8})\b[^\n]{0,40}(?:is\s+your\s+(?:[a-z0-9-]+\s+)?(?:verification|security|login|otp|confirmation)|expires\s+in|adalah\s+kode|berlaku\s+selama)/i,
   ];
 
@@ -229,6 +229,14 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
       if (!isLikelyYear(normalized)) {
         return normalized;
       }
+    }
+  }
+
+  // 1b. Uppercase 3-3 alphanumeric codes (e.g., Slack workspace confirmation codes like ABC-123)
+  if (/\b(?:confirmation|verification|security|workspace|sign[-\s]?in)\b/i.test(combined)) {
+    const alphaMatch = plainBody.match(/(?:\bis|:)\s+([A-Z0-9]{3}-[A-Z0-9]{3})(?![A-Za-z0-9-])/);
+    if (alphaMatch?.[1] && /[A-Z]/.test(alphaMatch[1]) && /\d/.test(alphaMatch[1])) {
+      return alphaMatch[1].replace(/-/g, '');
     }
   }
 
