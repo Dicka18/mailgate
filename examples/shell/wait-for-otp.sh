@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# wait-for-otp.sh — Poll MailGate /api/inbox/latest-otp and print the raw OTP code.
+# wait-for-otp.sh - Poll MailGate /api/inbox/latest-otp and print the raw OTP code.
 # Designed for CI pipelines and Makefiles; requires only curl and jq.
 
 usage() {
@@ -12,7 +12,7 @@ Polls MailGate for the latest OTP code and prints it to stdout.
 
 Options:
   --url URL         MailGate base URL (or set MAILGATE_URL)
-  --token TOKEN     X-Inbox-Token (or set MAILGATE_API_KEY)
+  --token TOKEN     Optional X-Inbox-Token for locked inboxes (or set MAILGATE_API_KEY)
   --email ADDR      Inbox address (or set MAILGATE_EMAIL)
   --sender FILTER   Sender substring filter (e.g. "github.com")
   --since TIMESTAMP ISO 8601 timestamp; ignore older messages
@@ -22,14 +22,14 @@ Options:
 
 Environment variables:
   MAILGATE_URL      Base URL, e.g. https://mailgate.example.com
-  MAILGATE_API_KEY  X-Inbox-Token obtained via POST /api/inbox/open
+  MAILGATE_API_KEY  Optional X-Inbox-Token obtained via POST /api/inbox/open
   MAILGATE_EMAIL    Target inbox address
 
-Obtaining a token:
+Obtaining a token (for password-protected inboxes):
   curl -sf -X POST "${MAILGATE_URL}/api/inbox/open" \
     -H "Content-Type: application/json" \
-    -d '{"email":"'"${MAILGATE_EMAIL}"'","password":"..."}'
-  # → { "token": "..." }
+    -d '{"email":"'"${MAILGATE_EMAIL}"'","password":"..."}' \
+    | jq -r '.inboxToken // empty'
 
 Exit codes:
   0   OTP/link found (printed to stdout)
@@ -37,7 +37,7 @@ Exit codes:
 EOF
 }
 
-# ── Parse CLI arguments ──────────────────────────────────────────────────────
+# Parse CLI arguments
 TIMEOUT=30
 EMAIL="${MAILGATE_EMAIL:-}"
 URL="${MAILGATE_URL:-}"
@@ -64,25 +64,36 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# ── Validate required configuration ─────────────────────────────────────────
+# Validate required configuration
 [[ -n "$URL" ]]   || { echo "ERROR: MAILGATE_URL is not set" >&2; exit 1; }
-[[ -n "$TOKEN" ]] || { echo "ERROR: MAILGATE_API_KEY is not set" >&2; exit 1; }
 [[ -n "$EMAIL" ]] || { echo "ERROR: MAILGATE_EMAIL is not set" >&2; exit 1; }
 
-# ── Check dependencies ──────────────────────────────────────────────────────
+# Strip trailing slash from base URL
+URL="${URL%/}"
+
+# Check dependencies
 command -v curl >/dev/null 2>&1 || { echo "ERROR: curl is required but not found" >&2; exit 1; }
 command -v jq   >/dev/null 2>&1 || { echo "ERROR: jq is required but not found"   >&2; exit 1; }
 
-# ── Build query string ──────────────────────────────────────────────────────
-QS="email=${EMAIL}"
+# Build curl arguments with safe URL encoding
+CURL_ARGS=(
+  -sS
+  -G
+  --connect-timeout 5
+  --max-time 10
+  --data-urlencode "email=${EMAIL}"
+)
 if [[ -n "$SENDER" ]]; then
-  QS="${QS}&sender=${SENDER}"
+  CURL_ARGS+=(--data-urlencode "sender=${SENDER}")
 fi
 if [[ -n "$SINCE" ]]; then
-  QS="${QS}&since=${SINCE}"
+  CURL_ARGS+=(--data-urlencode "since=${SINCE}")
+fi
+if [[ -n "$TOKEN" ]]; then
+  CURL_ARGS+=(-H "X-Inbox-Token: ${TOKEN}")
 fi
 
-# ── Poll loop ───────────────────────────────────────────────────────────────
+# Poll loop
 INTERVAL=2
 ELAPSED=0
 TMPFILE=""
@@ -95,11 +106,8 @@ trap cleanup EXIT
 TMPFILE=$(mktemp)
 
 while (( ELAPSED < TIMEOUT )); do
-  HTTP_CODE=$(curl -sS -o "$TMPFILE" -w '%{http_code}' \
-    --connect-timeout 5 \
-    --max-time 10 \
-    -H "X-Inbox-Token: ${TOKEN}" \
-    "${URL}/api/inbox/latest-otp?${QS}" 2>/dev/null) || HTTP_CODE="000"
+  HTTP_CODE=$(curl "${CURL_ARGS[@]}" -o "$TMPFILE" -w '%{http_code}' \
+    "${URL}/api/inbox/latest-otp" 2>/dev/null) || HTTP_CODE="000"
 
   case "$HTTP_CODE" in
     401|403)
@@ -118,7 +126,7 @@ while (( ELAPSED < TIMEOUT )); do
       fi
       ;;
     *)
-      # Network error or server error — keep polling until timeout
+      # Network error or server error; keep polling until timeout
       ;;
   esac
 
@@ -127,4 +135,4 @@ while (( ELAPSED < TIMEOUT )); do
 done
 
 echo "ERROR: Timed out after ${TIMEOUT}s waiting for OTP at ${EMAIL}" >&2
-exit 1   
+exit 1

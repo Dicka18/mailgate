@@ -1,7 +1,7 @@
 # MailGate Shell Helpers
 
 Lightweight `curl` + `jq` scripts for fetching OTPs from MailGate in CI
-pipelines and Makefiles — no Node.js required.
+pipelines and Makefiles, with no Node.js required.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ pipelines and Makefiles — no Node.js required.
 | Variable | Description |
 |---|---|
 | `MAILGATE_URL` | Base URL, e.g. `https://mailgate.example.com` |
-| `MAILGATE_API_KEY` | `X-Inbox-Token` obtained via `POST /api/inbox/open` |
+| `MAILGATE_API_KEY` | Optional `X-Inbox-Token` obtained via `POST /api/inbox/open` (needed only for password-protected inboxes) |
 | `MAILGATE_EMAIL` | Target inbox address, e.g. `e2e-auth@example.com` |
 
 CLI flags (`--url`, `--token`, `--email`, `--sender`, `--since`,
@@ -25,13 +25,14 @@ CLI flags (`--url`, `--token`, `--email`, `--sender`, `--since`,
 Inboxes can be password-protected. Exchange credentials for a token once:
 
 ```bash
-TOKEN=$(curl -sf -X POST "${MAILGATE_URL}/api/inbox/open" \ 
+TOKEN=$(curl -sf -X POST "${MAILGATE_URL}/api/inbox/open" \
   -H "Content-Type: application/json" \
   -d '{"email":"'"${MAILGATE_EMAIL}"'","password":"'"${MAILGATE_PASSWORD}"'"}' \
-  | jq -r '.token')
+  | jq -r '.inboxToken // empty')
 ```
 
-Store the resulting token as `MAILGATE_API_KEY` in your CI secrets.
+Store the resulting token as `MAILGATE_API_KEY` in your CI secrets. For open
+(unlocked) inboxes, omit `MAILGATE_API_KEY`.
 
 ## Usage
 
@@ -74,7 +75,7 @@ jobs:
       - name: Install jq
         run: sudo apt-get update -qq && sudo apt-get install -y -qq jq
 
-      - name: Run E2E auth test 
+      - name: Run E2E auth test
         run: |
           # Trigger OTP send from your app
           curl -sf -X POST "https://staging.example.com/api/send-otp" \
@@ -82,7 +83,7 @@ jobs:
             -d "{\"email\":\"${MAILGATE_EMAIL}\"}"
 
           # Wait for and capture the OTP
-          OTP=$(bash examples/shell/wait-for-otp.sh --timeout 30) 
+          OTP=$(bash examples/shell/wait-for-otp.sh --timeout 30)
           echo "OTP received: ${OTP}"
 
           # Submit the OTP
@@ -98,10 +99,10 @@ MAILGATE_URL     ?= https://mailgate.example.com
 MAILGATE_API_KEY ?= $(shell cat .mailgate-token)
 MAILGATE_EMAIL   ?= e2e-auth@example.com
 
-OTP := $(shell MAILGATE_URL=$(MAILGATE_URL) \ 
+OTP := $(shell MAILGATE_URL=$(MAILGATE_URL) \
              MAILGATE_API_KEY=$(MAILGATE_API_KEY) \
              MAILGATE_EMAIL=$(MAILGATE_EMAIL) \
-             bash examples/shell/wait-for-otp.sh --timeout 30) 
+             bash examples/shell/wait-for-otp.sh --timeout 30)
 
 .PHONY: verify
 verify:
@@ -117,11 +118,11 @@ verify:
 export MAILGATE_URL="https://mailgate.example.com"
 export MAILGATE_EMAIL="qa-login@example.com"
 
-# 1. Obtain a token (once per session)
+# 1. Obtain a token (only if the inbox is password-protected)
 export MAILGATE_API_KEY=$(curl -sf -X POST "${MAILGATE_URL}/api/inbox/open" \
   -H "Content-Type: application/json" \
   -d '{"email":"'"${MAILGATE_EMAIL}"'","password":"s3cret"}' \
-  | jq -r '.token')
+  | jq -r '.inboxToken // empty')
 
 # 2. Trigger OTP from your app
 curl -sf -X POST "https://staging.example.com/api/send-otp" \
@@ -136,4 +137,4 @@ echo "Got OTP: ${OTP}"
 curl -sf -X POST "https://staging.example.com/api/verify-otp" \
   -H "Content-Type: application/json" \
   -d "{\"email\":\"${MAILGATE_EMAIL}\",\"code\":\"${OTP}\"}"
-```   
+```
