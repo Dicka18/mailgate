@@ -476,6 +476,21 @@ export class MailGateClient {
   }
 
   /**
+   * Deletes a single stored message by ID (`DELETE /api/admin/messages/:id`).
+   * @param {string} messageId
+   */
+  async deleteMessage(messageId) {
+    const normalizedId = typeof messageId === 'string' ? messageId.trim() : '';
+    if (!/^[a-zA-Z0-9_-]+$/.test(normalizedId)) {
+      throw new Error('deleteMessage requires a valid `messageId`.');
+    }
+    return this._request(`/api/admin/messages/${encodeURIComponent(normalizedId)}`, {
+      method: 'DELETE',
+      headers: this._requireAdminHeaders(),
+    });
+  }
+
+  /**
    * Injects a simulated RFC822 message through the live MIME + OTP pipeline (`POST /api/admin/simulate`).
    * @param {{ to: string; from?: string; from_name?: string; subject?: string; body_text?: string; body_html?: string }} input
    */
