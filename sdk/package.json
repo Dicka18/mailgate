@@ -33,6 +33,10 @@
       "types": "./cypress.d.ts",
       "import": "./cypress.mjs"
     },
+    "./puppeteer": {
+      "types": "./puppeteer.d.ts",
+      "import": "./puppeteer.mjs"
+    },
     "./mcp": {
       "import": "./mcp.mjs"
     }
@@ -44,6 +48,8 @@
     "playwright.d.ts",
     "cypress.mjs",
     "cypress.d.ts",
+    "puppeteer.mjs",
+    "puppeteer.d.ts",
     "cli.mjs",
     "mcp.mjs",
     "README.md",

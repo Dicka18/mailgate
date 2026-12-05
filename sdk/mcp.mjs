@@ -154,6 +154,19 @@ const TOOLS = [
     },
   },
   {
+    name: 'mailgate_delete_message',
+    description: 'Delete a single stored message by ID without clearing the entire inbox (requires MAILGATE_ADMIN_TOKEN).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        messageId: { type: 'string', description: 'Message ID returned by mailgate_list_messages or mailgate_search_messages.' },
+        email: { type: 'string', description: 'Optional recipient inbox address for context.' },
+      },
+      required: ['messageId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'mailgate_simulate_email',
     description:
       'Inject a simulated RFC822 message through the live MIME parser and OTP extractor (requires MAILGATE_ADMIN_TOKEN and ALLOW_SIMULATE=true).',
@@ -319,6 +332,19 @@ async function callTool(client, name, args = {}) {
     case 'mailgate_clear_messages': {
       if (!args.email) return toolResult('Missing required argument: email', true);
       return toolResult(await client.clearMessages(String(args.email)));
+    }
+
+    case 'mailgate_delete_message': {
+      if (args.email !== undefined && (typeof args.email !== 'string' || !args.email.trim())) {
+        return toolResult('Invalid argument: email must be a non-empty string.', true);
+      }
+      if (typeof args.messageId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(args.messageId.trim())) {
+        return toolResult(
+          'Missing or invalid argument: messageId must match ^[a-zA-Z0-9_-]+$.',
+          true
+        );
+      }
+      return toolResult(await client.deleteMessage(args.messageId.trim()));
     }
 
     case 'mailgate_simulate_email': {
