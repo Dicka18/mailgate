@@ -320,3 +320,255 @@ test('extractOtpCode handles Twilio verification code and passcode emails', () =
   );
   assert.equal(fromHtml, '904127');
 });
+
+test('extractOtpCode and extractVerificationLink handle PayPal security code and confirmation link emails', () => {
+  const plainOtp = extractOtpCode(
+    'Your PayPal security code',
+    'Your PayPal security code is 684291. It expires in 10 minutes. Never share this code.'
+  );
+  assert.equal(plainOtp, '684291');
+
+  const tableHtmlOtp = extractOtpCode(
+    'Confirm your login',
+    '',
+    '<table><tr><td><p>Enter this security code:</p></td></tr>' +
+      '<tr><td><table><tr>' +
+      '<td style="padding:8px"><span>5</span></td>' +
+      '<td style="padding:8px"><span>1</span></td>' +
+      '<td style="padding:8px"><span>9</span></td>' +
+      '<td style="padding:8px"><span>4</span></td>' +
+      '<td style="padding:8px"><span>0</span></td>' +
+      '<td style="padding:8px"><span>2</span></td>' +
+      '</tr></table></td></tr></table>'
+  );
+  assert.equal(tableHtmlOtp, '519402');
+
+  const linkHtml =
+    '<p><a href="https://paypal.example.test/unsubscribe?id=anon">Unsubscribe</a></p>' +
+    '<p><a href="https://paypal.example.test/signin/confirm?token=anon_pp_tok_123&amp;flow=otp">Confirm sign in</a></p>';
+  assert.equal(
+    extractVerificationLink('', linkHtml),
+    'https://paypal.example.test/signin/confirm?token=anon_pp_tok_123&flow=otp'
+  );
+});
+
+test('extractOtpCode handles Uber 4-digit and 6-digit verification code emails', () => {
+  const fourDigit = extractOtpCode(
+    'Your Uber verification code',
+    'Your Uber code is 7391. Never share this code with anyone, including Uber support.'
+  );
+  assert.equal(fourDigit, '7391');
+
+  const htmlTable = extractOtpCode(
+    'Uber verification code',
+    '',
+    '<table><tr><td><p>Welcome back!</p><p>Here is your verification code:</p></td></tr>' +
+      '<tr><td style="font-size:28px;letter-spacing:6px">8 2 4 6 1 9</td></tr></table>'
+  );
+  assert.equal(htmlTable, '824619');
+});
+
+test('extractOtpCode and extractVerificationLink handle Airbnb security code and email confirmation', () => {
+  const otp = extractOtpCode(
+    'Confirm your Airbnb account',
+    'Enter this 6-digit security code to continue:\n\n394815\n\nThis code is valid for 15 minutes.'
+  );
+  assert.equal(otp, '394815');
+
+  const confirmHtml =
+    '<p><a href="https://airbnb.example.test/email/unsubscribe?sig=anon">Manage preferences</a></p>' +
+    '<p><a href="https://airbnb.example.test/users/confirm_email?token=anon_abnb_tok_456">Confirm email address</a></p>' +
+    '<p><a href="https://x.com/airbnb_example">Follow</a></p>';
+  assert.equal(
+    extractVerificationLink('', confirmHtml),
+    'https://airbnb.example.test/users/confirm_email?token=anon_abnb_tok_456'
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Dropbox one-time code and verification emails', () => {
+  const plainOtp = extractOtpCode(
+    'Your Dropbox security code',
+    'Enter one-time code 740295 to finish signing in to Dropbox.'
+  );
+  assert.equal(plainOtp, '740295');
+
+  const htmlOtp = extractOtpCode(
+    'Dropbox sign-in code',
+    '',
+    '<table><tr><td>Your sign-in code</td></tr><tr><td><strong>318</strong> <strong>642</strong></td></tr></table>'
+  );
+  assert.equal(htmlOtp, '318642');
+
+  const verifyText = `
+    Verify your Dropbox email
+    Click here to verify: https://dropbox.example.test/verify_email?token=anon_dbx_tok_789
+    Unsubscribe: https://dropbox.example.test/unsubscribe?u=anon
+  `;
+  assert.equal(
+    extractVerificationLink(verifyText),
+    'https://dropbox.example.test/verify_email?token=anon_dbx_tok_789'
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Linear login code and magic-link emails', () => {
+  const code = extractOtpCode(
+    'Log in to Linear',
+    'Enter this login code to sign in to Linear:\n\n842913\n\nThis code expires in 15 minutes.'
+  );
+  assert.equal(code, '842913');
+
+  const magicText = `
+    Sign in to Linear
+    Click the button or copy this link to log in:
+    https://linear.app/auth/magic?token=anon_lin_tok_987654&email=dev%40example.test
+    Unsubscribe: https://linear.app/unsubscribe?id=anon
+  `;
+  assert.equal(
+    extractVerificationLink(magicText),
+    'https://linear.app/auth/magic?token=anon_lin_tok_987654&email=dev%40example.test'
+  );
+
+  const magicHtml =
+    '<p>Continue signing in to Linear.</p>' +
+    '<p><a href="https://linear.app/login/callback?token=anon_lin_cb_12345&amp;next=%2F">Open Linear</a></p>';
+  assert.equal(
+    extractVerificationLink('', magicHtml),
+    'https://linear.app/login/callback?token=anon_lin_cb_12345&next=%2F'
+  );
+});
+
+test('extractOtpCode handles Notion temporary login code emails (numeric and word-hyphen)', () => {
+  const numeric = extractOtpCode(
+    'Your Notion temporary login code',
+    'Copy and paste this temporary login code:\n\n648291\n\nIf you did not try to log in, ignore this email.'
+  );
+  assert.equal(numeric, '648291');
+
+  const wordHyphen = extractOtpCode(
+    'Your Notion login code',
+    'Your temporary login code is:\n\ncoral-tiger-maple-stone\n\nValid for 10 minutes.'
+  );
+  assert.equal(wordHyphen, 'coral-tiger-maple-stone');
+
+  const htmlWordHyphen = extractOtpCode(
+    'Log in to Notion',
+    '',
+    '<div><p>Temporary login code:</p><p><code>amber-river-cloud-frost</code></p></div>'
+  );
+  assert.equal(htmlWordHyphen, 'amber-river-cloud-frost');
+});
+
+test('extractOtpCode and extractVerificationLink handle Auth0 verification and passwordless OTP emails', () => {
+  const passwordlessOtp = extractOtpCode(
+    'Verify your identity',
+    'Your verification code is: 529104\n\nEnter this code to complete your Auth0 passwordless login.'
+  );
+  assert.equal(passwordlessOtp, '529104');
+
+  const verifyHtml =
+    '<p>Welcome! Please verify your email address.</p>' +
+    '<p><a href="https://auth.example.test/u/email-verification?ticket=anon_auth0_ticket_789&amp;state=abc">Verify Email</a></p>' +
+    '<p><a href="https://example.test/privacy">Privacy Policy</a></p>';
+  assert.equal(
+    extractVerificationLink('', verifyHtml),
+    'https://auth.example.test/u/email-verification?ticket=anon_auth0_ticket_789&state=abc'
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Clerk 6-digit code and sign-in link emails', () => {
+  const code = extractOtpCode(
+    '384920 is your Clerk verification code',
+    'Enter verification code 384920 to finish signing in. It expires in 10 minutes.'
+  );
+  assert.equal(code, '384920');
+
+  const htmlCode = extractOtpCode(
+    'Verify your email',
+    '',
+    '<table><tr><td><p>Verification code</p><h2>719402</h2><p>Requested from example.test</p></td></tr></table>'
+  );
+  assert.equal(htmlCode, '719402');
+
+  const linkHtml =
+    '<p>Click below to sign in:</p>' +
+    '<p><a href="https://clerk.example.test/v1/verify?token=anon_clerk_tok_456&amp;redirect_url=https%3A%2F%2Fapp.example.test">Sign in</a></p>';
+  assert.equal(
+    extractVerificationLink('', linkHtml),
+    'https://clerk.example.test/v1/verify?token=anon_clerk_tok_456&redirect_url=https%3A%2F%2Fapp.example.test'
+  );
+});
+
+test('extractOtpCode handles OpenAI 6-digit login and account verification emails (plain text and HTML)', () => {
+  const plain = extractOtpCode(
+    'Your OpenAI verification code is 582914',
+    'Enter this temporary verification code to continue:\n\n582914\n\nThis code is valid for 10 minutes.'
+  );
+  assert.equal(plain, '582914');
+
+  const htmlOnly = extractOtpCode(
+    'OpenAI - Verify your email',
+    '',
+    '<div><p>To continue setting up your OpenAI account, please enter the code below:</p>' +
+      '<div style="font-size:24px;font-weight:bold">739105</div>' +
+      '<p>This verification code expires in 20 minutes.</p></div>'
+  );
+  assert.equal(htmlOnly, '739105');
+});
+
+test('extractVerificationLink handles Hugging Face email verification and sign-in confirmation links', () => {
+  const plain = `
+    Hugging Face
+    Click the link below to verify your email address:
+    https://huggingface.example.test/email/confirm?token=anon_hf_tok_123456&user=dev_example
+    Privacy: https://huggingface.example.test/privacy
+  `;
+  assert.equal(
+    extractVerificationLink(plain),
+    'https://huggingface.example.test/email/confirm?token=anon_hf_tok_123456&user=dev_example'
+  );
+
+  const html =
+    '<p>Confirm your sign-in to Hugging Face:</p>' +
+    '<p><a href="https://huggingface.example.test/auth/verify?code=anon_hf_code_987&amp;next=%2Fmodels">Confirm sign in</a></p>' +
+    '<p><a href="https://huggingface.example.test/unsubscribe?id=anon">Unsubscribe</a></p>';
+  assert.equal(
+    extractVerificationLink('', html),
+    'https://huggingface.example.test/auth/verify?code=anon_hf_code_987&next=%2Fmodels'
+  );
+});
+
+test('extractOtpCode handles DigitalOcean 6-digit login security code emails', () => {
+  const plain = extractOtpCode(
+    'DigitalOcean Security Code',
+    'Hello,\n\nUse security code 418926 to finish signing in to your DigitalOcean account.\n\nIf this was not you, reset your password immediately.'
+  );
+  assert.equal(plain, '418926');
+
+  const htmlOnly = extractOtpCode(
+    'Verify your DigitalOcean login',
+    '',
+    '<p>Your DigitalOcean security code is:</p><p><strong>692041</strong></p><p>Valid for 15 minutes.</p>'
+  );
+  assert.equal(htmlOnly, '692041');
+});
+
+test('extractVerificationLink handles Render sign-in magic link and email confirmation templates', () => {
+  const plain = `
+    Sign in to Render
+    Use this magic link to log in to your Render dashboard:
+    https://dashboard.render.example.test/auth/magic?token=anon_rnd_tok_abc123
+    Unsubscribe: https://render.example.test/unsubscribe?id=anon
+  `;
+  assert.equal(
+    extractVerificationLink(plain),
+    'https://dashboard.render.example.test/auth/magic?token=anon_rnd_tok_abc123'
+  );
+
+  const html =
+    '<p>Welcome to Render! Confirm your email address below:</p>' +
+    '<p><a href="https://dashboard.render.example.test/confirm-email?token=anon_rnd_confirm_456&amp;source=signup">Confirm Email</a></p>';
+  assert.equal(
+    extractVerificationLink('', html),
+    'https://dashboard.render.example.test/confirm-email?token=anon_rnd_confirm_456&source=signup'
+  );
+});

@@ -50,6 +50,7 @@ claude mcp add mailgate \
 - `mailgate_get_message`: read a message by ID, including its full text body and attachment metadata
 - `mailgate_create_inbox`: allowlist a new inbox (`MAILGATE_ADMIN_TOKEN` required)
 - `mailgate_clear_messages`: purge stored messages before a fresh test (`MAILGATE_ADMIN_TOKEN` required)
+- `mailgate_delete_message`: delete a single stored message by `messageId` (`MAILGATE_ADMIN_TOKEN` required)
 - `mailgate_simulate_email`: inject a simulated RFC822 message (`MAILGATE_ADMIN_TOKEN` required)
 
 ---
@@ -114,7 +115,24 @@ cy.waitForOtp({
 
 Pass `email` to each command or set it once as `defaultEmail`. The `since`, `sender`, timeout and other inbox options are passed to the client. Cypress is provided by your test suite; this helper adds no SDK dependency.
 
-## 4. Direct Client API (`MailGateClient`)
+---
+
+## 4. Puppeteer Helper (`mailgate-sdk/puppeteer`)
+
+Use `createPuppeteerInbox` or `waitForOtpAndFill` with any Puppeteer `page` instance (zero runtime dependency on `puppeteer`):
+
+```js
+import { MailGateClient } from 'mailgate-sdk';
+import { createPuppeteerInbox } from 'mailgate-sdk/puppeteer';
+
+const client = new MailGateClient({ baseUrl: process.env.MAILGATE_URL });
+const inbox = createPuppeteerInbox(client, { defaultEmail: 'e2e@example.com' });
+
+await page.click('button[type="submit"]');
+await inbox.waitForOtpAndFill(page, 'input[name="otp"]', { sender: 'no-reply@example.com' });
+```
+
+## 5. Direct Client API (`MailGateClient`)
 
 ```ts
 import { MailGateClient } from 'mailgate-sdk';
@@ -188,6 +206,9 @@ Pass `maxDriftSeconds` to use a different replay window.
 
 ```bash
 export MAILGATE_URL=https://mailgate.example.com
+
+# Check server connectivity, latency, and admin token configuration
+npx mailgate-sdk doctor --url https://mailgate.example.com
 
 # Wait for the newest OTP and print only the code to stdout
 OTP=$(npx mailgate-sdk otp e2e@example.com --timeout 30000)
