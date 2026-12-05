@@ -131,6 +131,7 @@ export class MailGateClient {
     options?: { deleteMessages?: boolean }
   ): Promise<{ ok: true; deletedId: number; deletedMessages: boolean }>;
   clearMessages(email: string): Promise<{ ok: true; email: string; deletedCount: number }>;
+  deleteMessage(messageId: string): Promise<{ ok: true; deletedId: string }>;
   simulateEmail(input: {
     to: string;
     from?: string;

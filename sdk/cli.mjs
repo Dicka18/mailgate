@@ -4,9 +4,11 @@
  *
  * Commands:
  *   mcp                                Start the stdio MCP server (for Claude Code / Cursor)
+ *   doctor                             Verify MailGate connectivity, latency, and admin token
  *   otp <email>                        Wait for the newest OTP code and print it to stdout
  *   link <email>                       Wait for a matching email and print its verification link
  *   messages <email>                   Print recent messages as JSON
+ *   watch <email>                      Stream incoming OTPs and verification links in terminal
  *   simulate <email>                   Inject a simulated OTP email (requires MAILGATE_ADMIN_TOKEN)
  *   clear <email>                      Delete all messages for an inbox (requires MAILGATE_ADMIN_TOKEN)
  */
@@ -19,9 +21,11 @@ function printHelp() {
 
 Usage:
   mailgate mcp [--url <url>] [--admin-token <token>]
+  mailgate doctor [--url <url>] [--admin-token <token>] [--json]
   mailgate otp <email> [--since <iso>] [--sender <str>] [--password <pw>] [--timeout <ms>] [--json]
   mailgate link <email> [--since <iso>] [--sender <str>] [--subject <str>] [--password <pw>] [--timeout <ms>] [--json]
   mailgate messages <email> [--limit <n>] [--password <pw>] [--json]
+  mailgate watch <email> [--interval <ms>] [--sender <str>] [--password <pw>] [--since <iso>] [--json]
   mailgate simulate <email> [--from <addr>] [--subject <str>] [--body <str>] [--json]
   mailgate clear <email> [--json]
 
@@ -29,7 +33,7 @@ With --json, data commands write compact JSON to stdout and JSON errors to stder
 
 Environment variables:
   MAILGATE_URL           Base URL of your MailGate Worker (or pass --url)
-  MAILGATE_ADMIN_TOKEN   Admin token for simulate/clear (or pass --admin-token)
+  MAILGATE_ADMIN_TOKEN   Admin token for doctor/simulate/clear (or pass --admin-token)
 `);
 }
 
@@ -81,6 +85,188 @@ function writeError(error, prefix = '') {
   process.exitCode = 1;
 }
 
+function sleepWithSignal(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function runWatch(client, email) {
+  const intervalMs = flags.interval !== undefined ? Number(flags.interval) : 3_000;
+  if (!Number.isFinite(intervalMs) || intervalMs < 1) {
+    writeError('invalid --interval value; expected a positive number of milliseconds.', 'Error: ');
+    return;
+  }
+
+  const password = typeof flags.password === 'string' ? flags.password : undefined;
+  const sender = typeof flags.sender === 'string' ? flags.sender : undefined;
+  const since = typeof flags.since === 'string' ? flags.since : undefined;
+
+  const seenIds = new Set();
+  const abortController = new AbortController();
+  const stop = () => abortController.abort();
+
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+
+  if (!flags.json) {
+    process.stdout.write(`Watching ${email} every ${intervalMs}ms (Ctrl+C to stop)...\n`);
+  }
+
+  try {
+    while (!abortController.signal.aborted) {
+      const summaries = await client.listMessages({
+        email,
+        password,
+        since,
+        sender,
+        limit: 20,
+        signal: abortController.signal,
+      });
+
+      const unseen = summaries.filter((msg) => msg?.id && !seenIds.has(msg.id)).reverse();
+      for (const summary of unseen) {
+        if (abortController.signal.aborted) break;
+        seenIds.add(summary.id);
+        const full = await client.getMessage(summary.id, { email, password });
+        if (flags.json) {
+          process.stdout.write(
+            `${JSON.stringify({
+              id: full.id,
+              sender: full.sender,
+              subject: full.subject,
+              otp_code: full.otp_code ?? null,
+              verification_link: full.verification_link ?? null,
+              received_at: full.received_at,
+            })}\n`
+          );
+        } else {
+          const lines = [`[${full.received_at}] ${full.sender} — ${full.subject}`];
+          if (full.otp_code) lines.push(`  OTP:  ${full.otp_code}`);
+          if (full.verification_link) lines.push(`  Link: ${full.verification_link}`);
+          process.stdout.write(`${lines.join('\n')}\n`);
+        }
+      }
+
+      if (abortController.signal.aborted) break;
+      await sleepWithSignal(intervalMs, abortController.signal);
+    }
+  } catch (err) {
+    if (!(abortController.signal.aborted && err?.name === 'AbortError')) {
+      throw err;
+    }
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
+}
+
+function maskSecret(token) {
+  if (!token) return null;
+  if (token.length <= 4) return '****';
+  return `****${token.slice(-4)}`;
+}
+
+async function runDoctor(client, adminToken) {
+  const healthCheck = { ok: false, latencyMs: null, service: null, version: null, error: null };
+  const start = performance.now();
+  try {
+    const res = await client.health();
+    healthCheck.latencyMs = Math.round(performance.now() - start);
+    healthCheck.ok = res?.ok === true;
+    healthCheck.service = res?.service ?? null;
+    healthCheck.version = res?.version ?? null;
+    if (!healthCheck.ok) {
+      healthCheck.error = 'Health endpoint did not return ok=true.';
+    }
+  } catch (err) {
+    healthCheck.latencyMs = Math.round(performance.now() - start);
+    healthCheck.error = err instanceof Error ? err.message : String(err);
+  }
+
+  const maskedToken = maskSecret(adminToken);
+  const authCheck = {
+    status: adminToken ? 'fail' : 'skipped',
+    ok: !adminToken,
+    maskedToken,
+    error: null,
+  };
+
+  if (adminToken) {
+    if (!healthCheck.ok) {
+      authCheck.error = 'Skipped authentication check because server health check failed.';
+    } else {
+      try {
+        const session = await client._request('/api/admin/session', {
+          method: 'GET',
+          headers: { 'X-Admin-Token': adminToken },
+        });
+        if (session?.authenticated === true) {
+          authCheck.status = 'pass';
+          authCheck.ok = true;
+        } else {
+          authCheck.status = 'fail';
+          authCheck.ok = false;
+          authCheck.error = session?.configured === false
+            ? 'ADMIN_TOKEN is not configured on the MailGate server.'
+            : 'Token was rejected by the MailGate server.';
+        }
+      } catch (err) {
+        authCheck.status = 'fail';
+        authCheck.ok = false;
+        authCheck.error = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  const ok = healthCheck.ok && authCheck.ok;
+  const report = {
+    ok,
+    url: client.baseUrl,
+    health: healthCheck,
+    auth: authCheck,
+  };
+
+  if (flags.json) {
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+  } else {
+    const healthMeta = [
+      healthCheck.latencyMs !== null ? `${healthCheck.latencyMs}ms` : null,
+      healthCheck.service && healthCheck.version ? `${healthCheck.service} ${healthCheck.version}` : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const healthLine = healthCheck.ok
+      ? `PASS (${client.baseUrl}${healthMeta ? `, ${healthMeta}` : ''})`
+      : `FAIL (${healthCheck.error || 'unreachable'})`;
+    let authLine;
+    if (authCheck.status === 'skipped') {
+      authLine = 'SKIPPED (no MAILGATE_ADMIN_TOKEN provided)';
+    } else if (authCheck.status === 'pass') {
+      authLine = `PASS (token ${maskedToken})`;
+    } else {
+      authLine = `FAIL (token ${maskedToken}: ${authCheck.error || 'unauthorized'})`;
+    }
+    process.stdout.write(`MailGate Doctor\n- Server: ${healthLine}\n- Auth:   ${authLine}\n`);
+  }
+
+  if (!ok) {
+    process.exitCode = 1;
+  }
+}
+
 async function main() {
   const cmd = rawArgs[0];
 
@@ -99,14 +285,27 @@ async function main() {
     return;
   }
 
-  const baseUrl = String(flags.url || process.env.MAILGATE_URL || '').trim();
-  const adminToken = String(flags['admin-token'] || process.env.MAILGATE_ADMIN_TOKEN || '').trim() || undefined;
+  const rawUrl = typeof flags.url === 'string' ? flags.url : process.env.MAILGATE_URL || '';
+  const baseUrl = String(rawUrl).trim();
+  const rawToken =
+    (typeof flags['admin-token'] === 'string' && flags['admin-token']) ||
+    (typeof flags['api-key'] === 'string' && flags['api-key']) ||
+    process.env.MAILGATE_ADMIN_TOKEN ||
+    process.env.MAILGATE_API_KEY ||
+    '';
+  const adminToken = String(rawToken).trim() || undefined;
   if (!baseUrl) {
     writeError('set MAILGATE_URL or pass --url https://mailgate.example.com', 'Error: ');
     return;
   }
 
   const client = new MailGateClient({ baseUrl, adminToken });
+
+  if (cmd === 'doctor') {
+    await runDoctor(client, adminToken);
+    return;
+  }
+
   const email = positionals[0];
   if (!email) {
     writeError(`missing <email> argument for "${cmd}".`, 'Error: ');
@@ -154,6 +353,11 @@ async function main() {
       limit: flags.limit ? Number(flags.limit) : 20,
     });
     writeResult(list);
+    return;
+  }
+
+  if (cmd === 'watch') {
+    await runWatch(client, email);
     return;
   }
 

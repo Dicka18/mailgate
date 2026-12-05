@@ -218,8 +218,8 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
 
   // 1. Explicit OTP / verification keyword patterns (English & Indonesian, linear-time regex)
   const keywordPatterns: RegExp[] = [
-    /(?:verification\s+code|security\s+code|one-time\s+(?:code|passcode|password|token|pin)|single[-\s]use\s+code|login\s+(?:code|token)|sign[-\s]?in\s+code|authentication\s+code|confirmation\s+code|your\s+code|passcode|otp(?:\s+code)?|pin\s+code|kode\s+(?:verifikasi|otp|keamanan|masuk|login|konfirmasi))(?:[\s:=\-\u2013\u2014]{1,4}(?:is|are|adalah|yaitu|anda|your|berikut|ini)){0,3}[\s:=\-\u2013\u2014]{0,6}(?:G-)?(\d{3}[-\s]\d{3}|\d{4,8})\b/i,
-    /\b(\d{3}[-\s]\d{3}|\d{4,8})\b[^\n]{0,40}(?:is\s+your\s+(?:[a-z0-9-]+\s+)?(?:verification|security|login|otp|confirmation)|expires\s+in|adalah\s+kode|berlaku\s+selama)/i,
+    /(?:verification\s+code|security\s+code|one-time\s+(?:code|passcode|password|token|pin)|single[-\s]use\s+code|login\s+(?:code|token)|sign[-\s]?in\s+code|authentication\s+code|confirmation\s+code|your(?:\s+[a-z0-9-]{1,24})?\s+code|passcode|otp(?:\s+code)?|pin\s+code|kode\s+(?:verifikasi|otp|keamanan|masuk|login|konfirmasi))(?:[\s:=\-\u2013\u2014]{1,4}(?:is|are|adalah|yaitu|anda|your|berikut|ini)){0,3}[\s:=\-\u2013\u2014]{0,6}(?:G-)?(\d{3}[-\s]\d{3}|\d{4,8}|\d(?:[ \t]\d){3,7})\b/i,
+    /\b(\d{3}[-\s]\d{3}|\d{4,8}|\d(?:[ \t]\d){3,7})\b[^\n]{0,40}(?:is\s+your\s+(?:[a-z0-9-]+\s+)?(?:verification|security|login|otp|confirmation)|expires\s+in|adalah\s+kode|berlaku\s+selama)/i,
   ];
 
   for (const regex of keywordPatterns) {
@@ -240,6 +240,14 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
     }
   }
 
+  // 1c. Hyphenated multi-word login codes (e.g., Notion temporary login codes like coral-tiger-maple-stone)
+  const wordCodeMatch = plainBody.match(
+    /(?:temporary\s+login\s+code|login\s+code|sign[-\s]?in\s+code)(?:[\s:=\-\u2013\u2014]{1,4}(?:is|are)){0,2}[\s:=\-\u2013\u2014]{0,6}([a-z]{2,16}-[a-z]{2,16}-[a-z]{2,16}(?:-[a-z]{2,16})?)(?![a-zA-Z0-9-])/i
+  );
+  if (wordCodeMatch?.[1]) {
+    return wordCodeMatch[1].toLowerCase();
+  }
+
   // 2. 6-digit or 3-3 hyphenated code in the subject line
   const subjectSix = subject.match(/\b(\d{3}[-\s]\d{3}|\d{6})\b/);
   if (subjectSix?.[1]) {
@@ -247,7 +255,7 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
   }
 
   // 3. Standalone line containing 4-8 digits (common in transactional OTP templates)
-  const standaloneLine = plainBody.match(/^\s*(?:G-)?(\d{3}[-\s]\d{3}|\d{4,8})\s*$/m);
+  const standaloneLine = plainBody.match(/^\s*(?:G-)?(\d{3}[-\s]\d{3}|\d{4,8}|\d(?:[ \t]\d){3,7})\s*$/m);
   if (standaloneLine?.[1]) {
     const normalized = standaloneLine[1].replace(/[-\s]/g, '');
     if (!isLikelyYear(normalized)) {
