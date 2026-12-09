@@ -144,6 +144,10 @@ Or drop it into `.cursor/mcp.json` / Claude Desktop config:
 
 Install the zero-dependency SDK from npm (`npm install -D mailgate-sdk`) or see [`./sdk/README.md`](./sdk/README.md).
 
+For a copy-pasteable GitHub Actions workflow that runs Playwright with
+`MAILGATE_URL` and `MAILGATE_API_KEY` from repository secrets, see
+[`./examples/github-actions/README.md`](./examples/github-actions/README.md).
+
 ### Playwright Fixture (`mailgate-sdk/playwright`)
 
 `createMailGateTest` automatically sets `since` to each test's start time so stale OTPs from earlier runs are ignored:
