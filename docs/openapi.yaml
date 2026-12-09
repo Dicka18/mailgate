@@ -1,0 +1,731 @@
+openapi: 3.1.0
+info:
+  title: MailGate API
+  version: 1.1.0
+  summary: Receive-only email and OTP inbox for end-to-end tests.
+  description: |
+    MailGate runs on Cloudflare Email Routing, Workers and D1. This document
+    covers the public inbox routes and the admin routes that the bundled web UI
+    and CLI call.
+
+    Two auth styles exist and they are not interchangeable:
+
+    * An inbox password, when the allowlist row has one, returns a short-lived
+      `X-Inbox-Token` from `POST /api/inbox/open`. Without a password the inbox
+      routes need no auth.
+    * Admin routes accept `X-Admin-Token` or the `mg_admin` session cookie set
+      by `POST /api/admin/login`.
+
+    Every response is JSON. Errors are `{"ok": false, "error": {"code",
+    "message"}}` with an HTTP status that callers can branch on.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+    description: The Worker that serves the API and the web inbox.
+security: []
+tags:
+  - name: public
+    description: Inbox and OTP routes used by tests, the CLI and the SDK.
+  - name: admin
+    description: Allowlist and message management. Requires an admin token or session.
+paths:
+  /api/health:
+    get:
+      tags: [public]
+      summary: Liveness probe with the service name and version.
+      operationId: getHealth
+      responses:
+        '200':
+          description: The Worker is running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+  /api/config:
+    get:
+      tags: [public]
+      summary: Public configuration the web inbox needs before sign-in.
+      operationId: getConfig
+      responses:
+        '200':
+          description: Domain and allowlist mode.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Config' }
+  /api/inbox/check:
+    post:
+      tags: [public]
+      summary: Say whether an address is allowlisted, without opening the inbox.
+      operationId: checkInbox
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailRequest' }
+      responses:
+        '200':
+          description: "The allowlist answer. `allowed: false` is not an error."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxCheck' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/inbox/open:
+    post:
+      tags: [public]
+      summary: Open an inbox and, when it has a password, mint an inbox token.
+      description: |
+        With the configured admin address and token this signs in as admin and
+        sets the `mg_admin` cookie instead of returning messages.
+      operationId: openInbox
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxOpenRequest' }
+      responses:
+        '200':
+          description: The inbox, its messages and an inbox token (`null` when no password is set).
+          headers:
+            Set-Cookie:
+              description: Present only on the admin sign-in path.
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/InboxOpen' }
+                  - { $ref: '#/components/schemas/AdminOpen' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/inbox/messages:
+    get:
+      tags: [public]
+      summary: List the newest messages in one inbox.
+      operationId: listInboxMessages
+      security:
+        - {}
+        - inboxToken: []
+      parameters:
+        - $ref: '#/components/parameters/Email'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Since'
+        - $ref: '#/components/parameters/Sender'
+      responses:
+        '200':
+          description: Messages, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxMessages' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/inbox/messages/{id}:
+    get:
+      tags: [public]
+      summary: Read one message and mark it read.
+      operationId: getInboxMessage
+      security:
+        - {}
+        - inboxToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]+$' }
+      responses:
+        '200':
+          description: The full message, its magic link and its attachments.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageDetailResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/inbox/latest-otp:
+    get:
+      tags: [public]
+      summary: The newest message that carries an OTP or a magic link.
+      operationId: getLatestOtp
+      security:
+        - {}
+        - inboxToken: []
+      parameters:
+        - $ref: '#/components/parameters/Email'
+        - $ref: '#/components/parameters/Since'
+        - $ref: '#/components/parameters/Sender'
+      responses:
+        '200':
+          description: "The newest match, or `found: false` when there is none yet."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LatestOtp' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/admin/session:
+    get:
+      tags: [admin]
+      summary: Whether this request carries a valid admin session.
+      operationId: getAdminSession
+      security:
+        - {}
+        - adminToken: []
+        - adminCookie: []
+      responses:
+        '200':
+          description: The answer, plus whether ADMIN_TOKEN is configured.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminSession' }
+  /api/admin/login:
+    post:
+      tags: [admin]
+      summary: Exchange the admin token for an eight-hour session cookie.
+      operationId: adminLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminLoginRequest' }
+      responses:
+        '200':
+          description: Signed in. The `mg_admin` cookie is set.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOpen' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: ADMIN_TOKEN is not configured on this Worker.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/admin/logout:
+    post:
+      tags: [admin]
+      summary: Clear the admin session cookie.
+      operationId: adminLogout
+      security: []
+      responses:
+        '200':
+          description: The cookie is cleared.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ok' }
+  /api/admin/inboxes:
+    get:
+      tags: [admin]
+      summary: List allowlisted inboxes with message counts.
+      operationId: listAdminInboxes
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      responses:
+        '200':
+          description: Inboxes and instance metadata.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminInboxList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [admin]
+      summary: Allowlist a new inbox address.
+      operationId: createAdminInbox
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminInboxCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminInboxResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: The address is already allowlisted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/admin/inboxes/{id}:
+    patch:
+      tags: [admin]
+      summary: Change an inbox label, password or active flag.
+      operationId: updateAdminInbox
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/InboxId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminInboxPatch' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminInboxResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [admin]
+      summary: Delete an inbox, optionally with all of its messages.
+      operationId: deleteAdminInbox
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/InboxId'
+        - name: delete_messages
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxDeleted' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/admin/messages:
+    get:
+      tags: [admin]
+      summary: List recent messages, optionally for one inbox.
+      operationId: listAdminMessages
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      parameters:
+        - name: email
+          in: query
+          required: false
+          schema: { type: string, format: email }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Messages, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxMessages' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [admin]
+      summary: Delete every message for one inbox.
+      operationId: purgeAdminMessages
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Email'
+      responses:
+        '200':
+          description: How many messages were removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessagesDeleted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/admin/messages/{id}:
+    get:
+      tags: [admin]
+      summary: Read one message, including the HTML body and attachments.
+      operationId: getAdminMessage
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageDetailResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [admin]
+      summary: Delete one message.
+      operationId: deleteAdminMessage
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageDeleted' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/admin/simulate:
+    post:
+      tags: [admin]
+      summary: Run one RFC 822 message through the real ingest pipeline.
+      operationId: simulateEmail
+      security: [{ adminToken: [] }, { adminCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SimulateRequest' }
+      responses:
+        '201':
+          description: Stored. The result is the one the ingest pipeline returns.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimulateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Simulation is disabled or the recipient is not allowlisted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: The ingest pipeline rejected the message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+components:
+  securitySchemes:
+    inboxToken:
+      type: apiKey
+      in: header
+      name: X-Inbox-Token
+      description: Short-lived token returned by POST /api/inbox/open for a password-protected inbox.
+    adminToken:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+      description: The ADMIN_TOKEN Worker secret.
+    adminCookie:
+      type: apiKey
+      in: cookie
+      name: mg_admin
+      description: The eight-hour session cookie set by POST /api/admin/login.
+  parameters:
+    Email:
+      name: email
+      in: query
+      required: true
+      description: A full address, for example `otp@yourdomain.com`.
+      schema: { type: string, format: email }
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: How many messages to return. The Worker clamps it to its own maximum.
+      schema: { type: integer, minimum: 1, default: 20 }
+    Since:
+      name: since
+      in: query
+      required: false
+      description: Only messages at or after this time. ISO 8601 or a Unix timestamp in seconds or milliseconds.
+      schema: { type: string }
+    Sender:
+      name: sender
+      in: query
+      required: false
+      description: Case-insensitive substring match on the sender address.
+      schema: { type: string }
+    InboxId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    MessageId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]+$' }
+  responses:
+    BadRequest:
+      description: The request is malformed or a field is invalid.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: A password, inbox token or admin session is missing or wrong.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: The inbox is not allowlisted, disabled, or simulation is off.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: The inbox or message does not exist.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: |
+        Returned by Cloudflare's edge when the zone's rate limit is exceeded.
+        The Worker itself does not emit 429; clients should back off and retry.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [ok, error]
+      properties:
+        ok: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [INVALID_EMAIL] }
+            message: { type: string }
+            requiresPassword: { type: boolean }
+            reason: { type: string }
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, const: true }
+    Health:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [service, version, timestamp]
+          properties:
+            service: { type: string, const: mailgate }
+            version: { type: string, examples: [1.1.0] }
+            timestamp: { type: string, format: date-time }
+    Config:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [domain, strictAllowlist]
+          properties:
+            domain: { type: string, examples: [yourdomain.com] }
+            strictAllowlist: { type: boolean }
+    EmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    InboxCheck:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [allowed, requiresPassword]
+          properties:
+            allowed: { type: boolean }
+            requiresPassword: { type: boolean }
+    InboxOpenRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        password:
+          type: string
+          description: Required only when the inbox has a password.
+    InboxOpen:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [inbox, inboxToken, messages]
+          properties:
+            inbox: { $ref: '#/components/schemas/Inbox' }
+            inboxToken:
+              type: [string, "null"]
+              description: null when the inbox has no password.
+            messages:
+              type: array
+              items: { $ref: '#/components/schemas/MessageSummary' }
+    AdminOpen:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [role]
+          properties:
+            role: { type: string, const: admin }
+    Inbox:
+      type: object
+      required: [email, label, requiresPassword]
+      properties:
+        email: { type: string, format: email }
+        label: { type: string }
+        requiresPassword: { type: boolean }
+    MessageSummary:
+      type: object
+      required: [id, recipient_email, sender, subject, preview, is_read, received_at]
+      properties:
+        id: { type: string }
+        recipient_email: { type: string, format: email }
+        sender: { type: string }
+        sender_name: { type: string }
+        subject: { type: string }
+        preview: { type: string }
+        otp_code: { type: [string, "null"] }
+        is_read: { type: boolean }
+        received_at: { type: string, format: date-time }
+    Attachment:
+      type: object
+      properties:
+        filename: { type: [string, "null"] }
+        mimeType: { type: string }
+        size: { type: integer }
+    Message:
+      allOf:
+        - $ref: '#/components/schemas/MessageSummary'
+        - type: object
+          required: [body_text, body_html]
+          properties:
+            body_text: { type: string }
+            body_html: { type: string }
+            verification_link: { type: [string, "null"] }
+            attachments:
+              type: array
+              items: { $ref: '#/components/schemas/Attachment' }
+    MessageDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [message]
+          properties:
+            message: { $ref: '#/components/schemas/Message' }
+    InboxMessages:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [messages]
+          properties:
+            email: { type: string, format: email }
+            messages:
+              type: array
+              items: { $ref: '#/components/schemas/MessageSummary' }
+    LatestOtp:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [found, otpCode, verificationLink, message]
+          properties:
+            found: { type: boolean }
+            otpCode: { type: [string, "null"] }
+            verificationLink: { type: [string, "null"] }
+            message:
+              type: [object, "null"]
+              properties:
+                id: { type: string }
+                recipient_email: { type: string, format: email }
+                sender: { type: string }
+                sender_name: { type: string }
+                subject: { type: string }
+                received_at: { type: string, format: date-time }
+    AdminSession:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [authenticated, configured]
+          properties:
+            authenticated: { type: boolean }
+            configured: { type: boolean }
+    AdminLoginRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+    AdminInbox:
+      type: object
+      required: [id, email_address, label, has_password, is_active]
+      properties:
+        id: { type: integer }
+        email_address: { type: string, format: email }
+        label: { type: string }
+        has_password: { type: boolean }
+        is_active: { type: boolean }
+        message_count: { type: integer }
+        last_received_at: { type: [string, "null"] }
+        created_at: { type: string }
+        updated_at: { type: string }
+    AdminInboxList:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [inboxes, meta]
+          properties:
+            inboxes:
+              type: array
+              items: { $ref: '#/components/schemas/AdminInbox' }
+            meta:
+              type: object
+              required: [domain, strictAllowlist, allowSimulate, activeInboxes, totalMessages]
+              properties:
+                domain: { type: string }
+                strictAllowlist: { type: boolean }
+                allowSimulate: { type: boolean }
+                activeInboxes: { type: integer }
+                totalMessages: { type: integer }
+    AdminInboxCreate:
+      type: object
+      required: [email_address]
+      properties:
+        email_address: { type: string, format: email }
+        label: { type: string, maxLength: 120 }
+        password:
+          type: string
+          minLength: 4
+          description: Optional. An inbox without a password is open to anyone who knows its address.
+        is_active: { type: boolean, default: true }
+    AdminInboxPatch:
+      type: object
+      properties:
+        label: { type: string, maxLength: 120 }
+        is_active: { type: boolean }
+        password: { type: string, minLength: 4 }
+        clear_password: { type: boolean }
+    AdminInboxResponse:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [inbox]
+          properties:
+            inbox: { $ref: '#/components/schemas/AdminInbox' }
+    InboxDeleted:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [deletedId, deletedMessages]
+          properties:
+            deletedId: { type: integer }
+            deletedMessages: { type: boolean }
+    MessageDeleted:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [deletedId]
+          properties:
+            deletedId: { type: string }
+    MessagesDeleted:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [email, deletedCount]
+          properties:
+            email: { type: string, format: email }
+            deletedCount: { type: integer }
+    SimulateRequest:
+      type: object
+      required: [to]
+      properties:
+        to: { type: string, format: email }
+        from: { type: string, format: email }
+        from_name: { type: string }
+        subject: { type: string }
+        body_text: { type: string }
+        body_html: { type: string }
+    SimulateResponse:
+      allOf:
+        - $ref: '#/components/schemas/Ok'
+        - type: object
+          required: [result]
+          properties:
+            result:
+              type: object
+              additionalProperties: true
