@@ -572,3 +572,88 @@ test('extractVerificationLink handles Render sign-in magic link and email confir
     'https://dashboard.render.example.test/confirm-email?token=anon_rnd_confirm_456&source=signup'
   );
 });
+test('extractOtpCode and extractVerificationLink handle GitLab verification code and email confirmation emails', () => {
+  const otp = extractOtpCode(
+    'Verify your identity',
+    'Hello, Alex Example!\n\nHelp us protect your account. Before you sign in, we need to verify your identity. Enter the following code on the sign-in page:\n\n730194\n\nThis code expires in 60 minutes. If you have not recently tried to sign in, change your password.'
+  );
+  assert.equal(otp, '730194');
+
+  const html =
+    '<p>Welcome, Alex Example!</p>' +
+    '<p>Thank you for creating an account. Click the link below to confirm your email address.</p>' +
+    '<p><a href="https://gitlab.example.test/users/confirmation?confirmation_token=anon_gl_tok_9f3k">Confirm your email address</a></p>' +
+    '<p><a href="https://gitlab.example.test/-/profile/notifications">Manage email notifications</a></p>';
+  assert.equal(
+    extractVerificationLink('', html),
+    'https://gitlab.example.test/users/confirmation?confirmation_token=anon_gl_tok_9f3k'
+  );
+});
+
+test('extractOtpCode handles Bitbucket 6-digit login verification code emails', () => {
+  const plain = extractOtpCode(
+    'Your Bitbucket verification code',
+    'Hi Alex,\n\nUse this verification code to log in to Bitbucket: 284617\n\nThe code expires in 10 minutes. If you did not try to log in, you can ignore this email.'
+  );
+  assert.equal(plain, '284617');
+
+  const htmlOnly = extractOtpCode(
+    'Log in to Bitbucket',
+    '',
+    '<p>Here is your Bitbucket login code:</p><p style="font-size:24px"><strong>509 316</strong></p><p>It expires in 10 minutes.</p>'
+  );
+  assert.equal(htmlOnly, '509316');
+});
+
+test('extractOtpCode handles Atlassian 6-digit and 8-character login verification codes (plain text and HTML)', () => {
+  const sixDigitHtml = extractOtpCode(
+    'Verify your email for Atlassian',
+    '',
+    '<p>Hi there,</p><p>Use the verification code below to log in to your Atlassian account.</p><p><strong>861042</strong></p><p>This code expires in 10 minutes.</p>'
+  );
+  assert.equal(sixDigitHtml, '861042');
+
+  const eightCharPlain = extractOtpCode(
+    'Your Atlassian login verification code',
+    'Hi there,\n\nYour verification code is: Q7XK2M9P\n\nEnter it on the log in screen. It expires in 10 minutes.'
+  );
+  assert.equal(eightCharPlain, 'Q7XK2M9P');
+
+  const eightCharHtml = extractOtpCode(
+    'Log in to Atlassian',
+    '',
+    '<p>Enter this verification code to log in:</p><p><strong>K4RT8ZWQ</strong></p><p>The code expires in 10 minutes.</p>'
+  );
+  assert.equal(eightCharHtml, 'K4RT8ZWQ');
+
+  // A promo code is not a login code, even when it has the same shape.
+  assert.equal(
+    extractOtpCode('Holiday sale', 'Save 20% this week. Use the code: SUMMER20 at checkout.'),
+    null
+  );
+  assert.equal(
+    extractOtpCode('Your order has shipped', 'Thanks for your order.\n\nTRACKING\n\nWe will email you when it arrives.'),
+    null
+  );
+});
+
+test('extractOtpCode and extractVerificationLink handle Okta one-time verification code and passwordless sign-in emails', () => {
+  const otp = extractOtpCode(
+    'One-time verification code',
+    'Hi Alex,\n\nYou have requested an email verification code to sign in to your Okta account. Your one-time verification code is 395027.\n\nThis code expires in 5 minutes.'
+  );
+  assert.equal(otp, '395027');
+
+  const linkText = `
+    Sign in to Okta
+    Click the button below to sign in. This link expires in 5 minutes.
+    https://acme.okta.example.test/email/verify/anon_okta_00a1?token=anon_okta_tok_7c2e&type=signin
+    Can't use the link? Enter a code instead: 395027
+    Privacy policy: https://www.okta.example.test/privacy-policy
+  `;
+  assert.equal(
+    extractVerificationLink(linkText),
+    'https://acme.okta.example.test/email/verify/anon_okta_00a1?token=anon_okta_tok_7c2e&type=signin'
+  );
+  assert.equal(extractOtpCode('Sign in to Okta', linkText), '395027');
+});

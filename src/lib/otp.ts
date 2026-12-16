@@ -212,6 +212,11 @@ function isLikelyYear(code: string): boolean {
   return n >= 1990 && n <= 2035;
 }
 
+/** An 8-character code of uppercase letters and digits that holds at least one of each. */
+function isMixedAlphanumericCode(code: string): boolean {
+  return /^[A-Z0-9]{8}$/.test(code) && /[A-Z]/.test(code) && /\d/.test(code);
+}
+
 export function extractOtpCode(subject: string, bodyText: string, bodyHtml = ''): string | null {
   const plainBody = bodyText?.trim() ? bodyText : stripHtmlToText(bodyHtml);
   const combined = `${subject}\n${plainBody}`;
@@ -248,6 +253,21 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
     return wordCodeMatch[1].toLowerCase();
   }
 
+  // 1d. A code named a few words before a colon (e.g., Bitbucket "verification code to log in to Bitbucket: 284617",
+  //     Okta "Enter a code instead: 395027", Atlassian "verification code is: Q7XK2M9P")
+  //     A letter-and-digit code needs a verification/login/security/sign-in keyword, so a promo code after
+  //     "Use the code:" is not taken for one.
+  const colonMatch = plainBody.match(
+    /\b(verification|login|security|sign[-\s]?in|a|the|this)\s+code\b[^\n:]{0,40}:[ \t]*(\d{3}[-\s]\d{3}|\d{4,8}|[A-Z0-9]{8})(?![A-Za-z0-9-])/i
+  );
+  if (colonMatch?.[2]) {
+    const code = colonMatch[2].replace(/[-\s]/g, '');
+    const genericKeyword = /^(?:a|the|this)$/i.test(colonMatch[1]);
+    if (/^\d+$/.test(code) ? !isLikelyYear(code) : !genericKeyword && isMixedAlphanumericCode(code)) {
+      return code;
+    }
+  }
+
   // 2. 6-digit or 3-3 hyphenated code in the subject line
   const subjectSix = subject.match(/\b(\d{3}[-\s]\d{3}|\d{6})\b/);
   if (subjectSix?.[1]) {
@@ -260,6 +280,15 @@ export function extractOtpCode(subject: string, bodyText: string, bodyHtml = '')
     const normalized = standaloneLine[1].replace(/[-\s]/g, '');
     if (!isLikelyYear(normalized)) {
       return normalized;
+    }
+  }
+
+  // 4. Standalone line holding an 8-character uppercase alphanumeric code (e.g., Atlassian login codes),
+  //    only when the email talks about a code
+  if (/\b(?:verification|login|security|sign[-\s]?in)\s+code\b/i.test(combined)) {
+    const alnumLine = plainBody.match(/^\s*([A-Z0-9]{8})\s*$/m);
+    if (alnumLine?.[1] && isMixedAlphanumericCode(alnumLine[1])) {
+      return alnumLine[1];
     }
   }
 
